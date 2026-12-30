@@ -149,10 +149,20 @@ async function runRoundtripTest(
     throw new Error("--roundtrip-test is restricted to devnet for safety.");
   }
 
-  const markets = (await client.getMarkets()).filter(
+  const [allMarkets, acct] = await Promise.all([
+    client.getMarkets(),
+    client.getAccount(accountId),
+  ]);
+  const markets = allMarkets.filter(
     (m) => m.assetClass === "RealEstate" && isMarketTradable(m),
   );
-  const market = markets[0];
+  const occupiedMarketIds = new Set(
+    acct.positions
+      .filter((p) => BigInt(p.size) > 0n)
+      .map((p) => p.marketId),
+  );
+  const market =
+    markets.find((m) => !occupiedMarketIds.has(m.marketId)) ?? markets[0];
   if (!market) throw new Error("No active RealEstate markets found on devnet.");
 
   const oracleRaw = BigInt(market.oraclePrice);
@@ -187,20 +197,15 @@ async function runRoundtripTest(
   console.log(
     `[Roundtrip Test] PlaceOrder HTTP ${placeRes.status} | status=${placeRes.parsed.status} | height=${placeRes.parsed.finalizedHeight ?? "null"}`,
   );
-  if (placeRes.parsed.error) {
-    console.log(`[Roundtrip Test] Error: ${placeRes.parsed.error}`);
+  if (placeRes.parsed.status !== "success") {
+    throw new Error(
+      `PlaceOrder failed: ${placeRes.parsed.error ?? JSON.stringify(placeRes.body)}`,
+    );
   }
 
-  let orderId: number | null = placeRes.parsed.orderPlaced[0]?.order_id ?? null;
+  const orderId: number | null = placeRes.parsed.orderPlaced[0]?.order_id ?? null;
   if (orderId === null) {
-    const openOrders = await client.getAccountOrders(accountId);
-    const match = openOrders.find((o) => o.marketId === market.marketId);
-    if (match) orderId = match.orderId;
-  }
-
-  if (orderId === null) {
-    console.log("[Roundtrip Test] No resting order ID found to cancel.");
-    return;
+    throw new Error("PlaceOrder succeeded but no OrderPlaced event was returned.");
   }
 
   console.log(`[Roundtrip Test] Cancelling order #${orderId}...`);
@@ -209,6 +214,11 @@ async function runRoundtripTest(
   console.log(
     `[Roundtrip Test] CancelOrder HTTP ${cancelRes.status} | status=${cancelRes.parsed.status} | reason=${cancelReason}`,
   );
+  if (cancelRes.parsed.status !== "success") {
+    throw new Error(
+      `CancelOrder failed: ${cancelRes.parsed.error ?? JSON.stringify(cancelRes.body)}`,
+    );
+  }
 }
 
 async function runOnce(opts: CliOptions): Promise<void> {
