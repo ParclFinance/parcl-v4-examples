@@ -13,7 +13,7 @@ Parcl V4 trades directly in dollars per square foot (`$/sqft`). Each Polymarket 
 Across 90 days of Q4 2026 data (October 2 through December 30, into Polymarket's December 31 settlement), four practical results stand out:
 
 - Polymarket's fixed brackets broke down over half the quarter. On 40.9% of city-days (293/716), home values drifted past the outer `<$X` or `>$X` strike, piling more than 50% of probability into an open-ended edge bucket. Another 11.6% (83/716) had broken probability sums outside 92% to 112%, mostly during launch week (Week-1 YES sums averaged 115.6%).
-- Across the 340 remaining valid days, 37.1% still showed gaps of 100 bps or more between Polymarket and the Parcl V4 spot oracle, peaking at 364 bps in Chicago, 345 bps in NYC, and 331 bps in Miami.
+- Across the 340 remaining valid days, 37.1% still showed gaps of 100 bps or more between Polymarket and the Parcl Labs index price, peaking at 364 bps in Chicago, 345 bps in NYC, and 331 bps in Miami.
 - Crossing both books loses money (-64.9 bps average, -49.7 bps median with real on-chain funding). Resting 0%-fee maker quotes on Polymarket and hedging on Parcl V4 flips positive (+50.1 bps average, +62.3 bps median, 67% win rate), translating to +2.43% median ROE per trade at 5x operational leverage on Parcl V4.
 - Real on-chain funding changes the trade completely. Pulling 14,632 market-hours of actual hourly Parcl V4 funding from mainnet (8,638 observed trade-hours) more than doubled the passive median (+30.1 to +62.3 bps) while turning San Francisco (-28.9%/yr Q4 funding) from +248 bps to -80 bps across two trades. Market-wide capacity is still small: roughly $140 to $230/day gross across all eight cities at 3% to 5% share capture.
 
@@ -34,11 +34,11 @@ Polymarket lists seven fixed price brackets per city at the start of the quarter
 | NYC | 1,000 | -7.2% | 14.6% | 4 / 90 | 345 bps |
 | Miami | 2,100 | +3.6% | 12.1% | 5 / 90 | 331 bps |
 
-San Francisco (top-right chart below) shows the problem clearly. It fell 11.2% in Q4, blowing straight past Polymarket's entire 10.3%-wide grid ($1,062k to $1,165k). Once the index dropped below the lowest strike, Polymarket's implied price hit an artificial floor for 71 of 90 days while Parcl V4's oracle kept tracking the market lower. Washington DC (80/90 days), Austin (64/86 days), and Los Angeles (55/90 days) ran into the same wall.
+San Francisco (top-right chart below) shows the problem clearly. It fell 11.2% in Q4, blowing straight past Polymarket's entire 10.3%-wide grid ($1,062k to $1,165k). Once the index dropped below the lowest strike, Polymarket's implied price hit an artificial floor for 71 of 90 days while the Parcl Labs index kept moving lower. Washington DC (80/90 days), Austin (64/86 days), and Los Angeles (55/90 days) ran into the same wall.
 
-![Polymarket Dec 31 forward vs. Parcl V4 spot oracle (Q4 2026)](./charts/01-basis-convergence-timeseries.png)
+![Polymarket Dec 31 forward vs. Parcl Labs index price (Q4 2026)](./charts/01-basis-convergence-timeseries.png)
 
-Even on the 340 valid days when markets stayed inside their brackets and YES sums sat between 92% and 112%, Polymarket sat at least 50 bps off the Parcl V4 oracle on 221 days (65.0%), at least 100 bps off on 126 days (37.1%), and at least 200 bps off on 28 days (8.2%).
+Even on the 340 valid days when markets stayed inside their brackets and YES sums sat between 92% and 112%, Polymarket sat at least 50 bps off the Parcl Labs index price on 221 days (65.0%), at least 100 bps off on 126 days (37.1%), and at least 200 bps off on 28 days (8.2%).
 
 ---
 
@@ -47,7 +47,7 @@ Even on the 340 valid days when markets stayed inside their brackets and YES sum
 Before looking at returns, three mechanics separate a Polymarket bracket trade from a Parcl V4 perpetual.
 
 ### Dated forward vs. spot plus funding
-Polymarket's December 31 market is a dated forward price ($F_{t,T}$). Parcl V4's oracle is today's spot index ($S_t$), and expected future moves show up in Parcl V4's hourly funding rate:
+Polymarket's December 31 market is a dated forward price ($F_{t,T}$). The Parcl Labs index is today's spot price ($S_t$), and on Parcl V4 expected future moves show up in hourly funding:
 
 $$F_{t,T} \approx S_t \cdot \exp\left(\int_t^T f(u)\,du\right)$$
 
@@ -160,12 +160,12 @@ Running a live passive housing quoter across Polymarket and Parcl V4 comes down 
 You cannot naked-short YES shares on Polymarket. Quoting asks across seven brackets by posting NO bids locks $(1 - p_i)$ per bracket, tying up roughly $6.00 of USDC per $1 share across all seven outcomes. Using Polymarket's `negRisk` CTF adapter to mint one complete set of all seven YES shares for $1.00 starts you delta-neutral and lets you rest 0%-fee asks across all seven brackets at once, cutting required Polymarket capital by 6x.
 
 ### 2. Hedge net portfolio delta on Parcl V4 and unwind near the outer strikes
-Price the full bracket strip off Parcl V4's live oracle, mark price, and expected funding to settlement, quote 0%-fee bids and asks across all middle brackets, and hedge only your net portfolio delta $\Delta_{\text{net}} = \sum_i q_i \cdot (\partial p_i / \partial S_t)$ (scaled by $M$ into Parcl V4 sqft) via `POST /v1/tx` (`PlaceOrder` / `ModifyOrder`, resting `post_only: true` on small drift and crossing only when delta breaches risk limits). Two boundary guardrails matter:
+Price the full bracket strip off the live Parcl Labs index, Parcl V4 mark price, and expected funding to settlement, quote 0%-fee bids and asks across all middle brackets, and hedge only your net portfolio delta $\Delta_{\text{net}} = \sum_i q_i \cdot (\partial p_i / \partial S_t)$ (scaled by $M$ into Parcl V4 sqft) via `POST /v1/tx` (`PlaceOrder` / `ModifyOrder`, resting `post_only: true` on small drift and crossing only when delta breaches risk limits). Two boundary guardrails matter:
 - Near expiry, widen quotes near bracket strikes, cap per-bracket share inventory for a single-day jump across a strike, and switch to reduce-only when spot sits close to a boundary.
 - Near the outer strikes ($K_{\min}$ or $K_{\max}$), once an open edge bucket climbs toward 100%, its delta drops toward zero. Unwind the Parcl V4 hedge before the grid saturates so you are never left unhedged on Parcl V4.
 
 ### 3. Pull or widen quotes around the 7:50 AM ET daily index print
-Parcl Labs publishes one daily index print around 7:50 AM ET (12:50 UTC EST / 11:50 UTC EDT). Between prints, the oracle is flat for 24 hours while Parcl V4 mark price (`impact_mid`) and Polymarket trade continuously. Pull or widen resting quotes ahead of 7:50 AM ET to avoid getting picked off on the daily update, and keep Parcl V4 limit orders inside the protocol's `±10%` oracle price bands.
+Parcl Labs publishes one daily index print around 7:50 AM ET (12:50 UTC EST / 11:50 UTC EDT). Between prints, the index is flat for 24 hours while Parcl V4 mark price (`impact_mid`) and Polymarket trade continuously. Pull or widen resting quotes ahead of 7:50 AM ET to avoid getting picked off on the daily update, and keep Parcl V4 limit orders inside the protocol's `±10%` price bands around the index.
 
 ### 4. Screen for funding carry, tick size, USDC yield, and contract specs
 Check expected net carry (`gross_basis - hedge_cost - expected_funding`) on every multi-week trade, and size down when funding runs against your Parcl leg (as in San Francisco's -30.6%/yr 79-day hold). Remember Polymarket's `0.01` tick is 100 bps of payout (a 1,000 bps minimum spread on a $0.10 share). At 6% USDC yield, holding a 20% Parcl V4 margin buffer plus 5.8% Polymarket capital costs ~38 bps over a full 90-day hold (~6 bps on a 14-day turn). Finally, verify exact city-vs-metro `parcl_id` definitions and hardcoded `sqftMultiplier` $M$ in every Polymarket event description before linking a market (older June and September NYC and DC events used different city-vs-metro feeds; our analyzer flags >15% gaps automatically).
@@ -175,9 +175,9 @@ Check expected net carry (`gross_basis - hedge_cost - expected_funding`) on ever
 ## Backtest limitations
 
 Five simplifications sit inside the Q4 replay:
-- Parcl V4 fills are simulated at `oraclePrice`, omitting historical mark-to-oracle execution basis. On-chain hourly funding covers 81.8% of trade-hours (100% on 13 of 18 trades), while pre-OI October hours in Chicago, LA, and DC have no recorded funding events and unobserved early-October book depth (left at 0 bps in the primary column and checked separately at the +7.0%/yr base rate).
+- Parcl V4 fills are simulated at the daily Parcl Labs index (`oraclePrice` on Parcl V4), omitting historical mark-to-index execution basis. On-chain hourly funding covers 81.8% of trade-hours (100% on 13 of 18 trades), while pre-OI October hours in Chicago, LA, and DC have no recorded funding events and unobserved early-October book depth (left at 0 bps in the primary column and checked separately at the +7.0%/yr base rate).
 - Orderbook depth (`parclBookSpreadSlipBps` and `polyImpliedShiftBps`) comes from December 30 live L2 books applied across Q4 because public APIs do not archive historical L2 depth.
-- Polymarket hourly prints allow a 72-hour causal lookback (`lookupPriceAtOrBefore` at `<=` the daily oracle timestamp), though the 92% to 112% probability-sum gate removes days with missing major brackets.
+- Polymarket hourly prints allow a 72-hour causal lookback (`lookupPriceAtOrBefore` at `<=` the daily Parcl Labs index timestamp), though the 92% to 112% probability-sum gate removes days with missing major brackets.
 - Trades exit on the first valid uncensored day with `|div| <= 25 bps` or a sign flip (non-overlapping per event), holding to December 30 if no valid exit occurs.
 - Passive maker regimes (Regimes 3 and 4) assume 100% fill rates on entry and exit with zero adverse selection. Live returns sit strictly below those curves.
 
