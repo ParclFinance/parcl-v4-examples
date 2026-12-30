@@ -15,7 +15,7 @@ Across 90 days of Q4 2026 data (October 2 through December 30, into Polymarket's
 - Polymarket's fixed brackets broke down over half the quarter. On 40.9% of city-days (293/716), home values drifted past the outer `<$X` or `>$X` strike, piling more than 50% of probability into an open-ended edge bucket. Another 11.6% (83/716) had broken probability sums outside 92% to 112%, mostly during launch week (Week-1 YES sums averaged 115.6%).
 - Across the 340 remaining valid days, 37.1% still showed gaps of 100 bps or more between Polymarket and the Parcl Labs index price, peaking at 364 bps in Chicago, 345 bps in NYC, and 331 bps in Miami.
 - Crossing both books loses money (-64.9 bps average, -49.7 bps median with real on-chain funding). Resting 0%-fee maker quotes on Polymarket and hedging on Parcl V4 flips positive (+50.1 bps average, +62.3 bps median, 67% win rate), translating to +2.43% median ROE per trade at 5x operational leverage on Parcl V4.
-- Real on-chain funding changes the trade completely. Pulling 14,632 market-hours of actual hourly Parcl V4 funding from mainnet (8,638 observed trade-hours) more than doubled the passive median (+30.1 to +62.3 bps) while turning San Francisco (-28.9%/yr Q4 funding) from +248 bps to -80 bps across two trades. Market-wide capacity is still small: roughly $140 to $230/day gross across all eight cities at 3% to 5% share capture.
+- Real on-chain funding changes the trade completely. Pulling 14,632 market-hours of actual hourly Parcl V4 funding from mainnet (8,638 observed trade-hours) more than doubled the passive median (+30.1 to +62.3 bps) while turning San Francisco (-28.9%/yr Q4 funding) from +248 bps to -80 bps across two trades. Total simulated Q4 profit at $500 per trade was +$45.12 in Regime 3 (+$117.00 in Regime 4, -$58.38 in Regime 1) on ~$903 of peak concurrent equity.
 
 ---
 
@@ -146,9 +146,14 @@ The practical limit is separate margin accounts. Polymarket (Polygon) and Parcl 
 
 Steady-state Weeks 2 through 13 raw YES sums averaged 101.8% across the eight markets (median 101.3%; 99.0% in Miami to 105.2% in San Francisco), which fits wide passive quoting on thin books. The real bottleneck is market size.
 
-Total Q4 Polymarket volume across all eight housing markets was $837k in share dollars ($73k to $154k per city, roughly $1,160 per city per day, with $0 to $2,125 in recent 24-hour volume). Staying strictly in Polymarket share dollars, capturing an aggressive 3% to 5% net spread across half of all daily volume earns $17 to $29 per city per day ($140 to $230/day, or $50k to $85k/year gross across all eight cities) before adverse selection, engineering, and capital costs. Even at a 10% spread capture on half of all volume, total market-wide revenue stays under $465/day.
+Total Q4 Polymarket volume across all eight housing markets was $837k ($73k to $154k per city, roughly $1,160 per city per day, with $0 to $2,125 in recent 24-hour volume). On Parcl V4, resting two-sided book depth is ~$18k to $20k per city (~$156k across all eight markets). Because of the 17x share leverage, quoting $1,000 of Polymarket bracket risk requires $10,000 to $17,000 of Parcl V4 hedge notional, running straight into current resting depth.
 
-The 17x share leverage tightens that cap further. Quoting $1,000 of Polymarket bracket risk requires $10,000 to $17,000 of Parcl V4 hedge notional, running right into Parcl V4's ~$18k to $20k per-city resting book depth (~$156k across all eight markets). Today, practical size is $500 to $5,000 per city.
+The simulated Q4 dollar P&L makes the capacity limit concrete. At $500 linear notional per trade across all 18 signals (~$129 average equity per trade at 5x Parcl leverage plus Polymarket shares, or ~$903 peak concurrent equity across 7 open cities), the entire 90-day quarter produced:
+- Regime 1 (cross-venue taker): -$58.38 funding-adjusted (-$44.21 ex-funding).
+- Regime 3 (Polymarket maker + Parcl taker hedge): +$45.12 funding-adjusted (+$59.29 ex-funding), or ~+5.0% on $903 peak concurrent equity before adverse selection.
+- Regime 4 (dual maker upper bound): +$117.00 funding-adjusted (+$131.17 ex-funding), or ~+13.0% on $903 peak concurrent equity.
+
+Even if those exact trades scaled linearly to $5,000 per city without extra slippage, the entire quarter would have produced ~$451 in Regime 3 and ~$1,170 in Regime 4. Percentage returns on equity are real, while absolute dollar capacity stays firmly in solo-bot territory ($500 to $5,000 per city) until liquidity grows.
 
 ---
 
