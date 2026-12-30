@@ -71,6 +71,13 @@ export interface OracleHistoryPoint {
   price: string; // 8-decimal integer string
 }
 
+export interface FundingHistoryPoint {
+  marketId: number;
+  timestamp: number; // Unix ms
+  fundingRate: string; // hourly rate in 1e-9 units (1 bp/hr = 100_000)
+  fundingRateDecimal: string;
+}
+
 export interface OracleHistoryResponse {
   chainId: string;
   marketId: number;
@@ -704,6 +711,54 @@ export class ParclV4Client {
     return this.getJson<OracleHistoryResponse>(
       `${this.validatorUrl}/v1/oracle/${marketId}/history`,
     );
+  }
+
+  public async getFundingHistory(
+    marketId: number,
+    opts?: { startTime?: number; endTime?: number; limit?: number },
+  ): Promise<FundingHistoryPoint[]> {
+    const params = new URLSearchParams();
+    if (opts?.startTime !== undefined) params.set("startTime", String(Math.floor(opts.startTime)));
+    if (opts?.endTime !== undefined) params.set("endTime", String(Math.floor(opts.endTime)));
+    if (opts?.limit !== undefined) params.set("limit", String(Math.floor(opts.limit)));
+    const qs = params.toString();
+    const url = `${this.restUrl}/v1/markets/${marketId}/funding-history${qs ? `?${qs}` : ""}`;
+    return this.getJson<FundingHistoryPoint[]>(url);
+  }
+
+  /**
+   * Fetch all hourly FundingApplied events for a market in [startTimeMs, endTimeMs]
+   * by paging forward in chunks of 2,500 hours (~104 days per page).
+   */
+  public async getFundingHistoryRange(
+    marketId: number,
+    startTimeMs: number,
+    endTimeMs: number,
+    maxPages = 20,
+  ): Promise<FundingHistoryPoint[]> {
+    if (endTimeMs < startTimeMs) return [];
+    const byTs = new Map<number, FundingHistoryPoint>();
+    let cursor = Math.floor(startTimeMs);
+    const endMs = Math.floor(endTimeMs);
+
+    for (let page = 0; page < maxPages; page++) {
+      const batch = await this.getFundingHistory(marketId, {
+        startTime: cursor,
+        endTime: endMs,
+        limit: 2500,
+      });
+      if (batch.length === 0) break;
+      for (const pt of batch) {
+        if (pt.timestamp >= startTimeMs && pt.timestamp <= endMs) {
+          byTs.set(pt.timestamp, pt);
+        }
+      }
+      const lastTs = batch[batch.length - 1].timestamp;
+      if (batch.length < 2500 || lastTs >= endMs) break;
+      cursor = lastTs + 1;
+    }
+
+    return Array.from(byTs.values()).sort((a, b) => a.timestamp - b.timestamp);
   }
 
   public async getOrderbook(marketId: number): Promise<OrderbookResponse> {

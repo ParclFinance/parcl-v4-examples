@@ -1,11 +1,17 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import type { Market, OracleHistoryPoint, OrderbookResponse } from "../shared/parcl-v4.ts";
+import type {
+  FundingHistoryPoint,
+  Market,
+  OracleHistoryPoint,
+  OrderbookResponse,
+} from "../shared/parcl-v4.ts";
 import {
   analyzeLiveOpportunity,
   computeDistributionSummary,
   computeParclFundingCarryCostBps,
   computePolymarketFeeUsd,
+  computeRealizedFundingCarryCostBps,
   lookupPriceAtOrBefore,
   parseBracketBounds,
   parseCityToParclMarket,
@@ -638,6 +644,55 @@ describe("polymarket-arb: historical backtester", () => {
     assert.equal(makerRes.trades[0].polyFeeBps, 0);
     assert.equal(makerRes.trades[0].polySpreadSlipBps, 0);
     assert.equal(makerRes.trades[0].fundingCarryCostBps, 0);
+    assert.equal(makerRes.trades[0].fundingSource, "excluded");
     assert.ok(Math.abs(makerRes.trades[0].crossVenueNetPnlBps - (t.basisGrossConvergenceBps - 50)) < 1e-6);
+
+    // Verify exact hourly FundingApplied integration over (entrySec, exitSec]
+    const fundingHistory: FundingHistoryPoint[] = [
+      // At exact entrySec -> excluded (funding already settled before entry)
+      { marketId: 65537, timestamp: t0 * 1000, fundingRate: "999999", fundingRateDecimal: "0.000999999" },
+      // 3 hourly prints inside (t0, t0 + 2 days]: +1.0 bp, -0.4 bp, +0.9 bp => net +1.5 bps for Long
+      { marketId: 65537, timestamp: (t0 + 3600) * 1000, fundingRate: "100000", fundingRateDecimal: "0.0001" },
+      { marketId: 65537, timestamp: (t0 + 7200) * 1000, fundingRate: "-40000", fundingRateDecimal: "-0.00004" },
+      { marketId: 65537, timestamp: (t0 + 2 * 86_400) * 1000, fundingRate: "90000", fundingRateDecimal: "0.00009" },
+      // After exit -> excluded
+      { marketId: 65537, timestamp: (t0 + 2 * 86_400 + 3600) * 1000, fundingRate: "500000", fundingRateDecimal: "0.0005" },
+    ];
+    const realizedLong = computeRealizedFundingCarryCostBps({
+      fundingHistory,
+      fallbackFundingRateRaw: "50000",
+      side: "Long",
+      entrySec: t0,
+      exitSec: t0 + 2 * 86_400,
+    });
+    assert.equal(realizedLong.source, "onchain_hourly");
+    assert.equal(realizedLong.observedHours, 3);
+    assert.ok(Math.abs(realizedLong.carryCostBps - 1.5) < 1e-9);
+
+    const realizedShort = computeRealizedFundingCarryCostBps({
+      fundingHistory,
+      fallbackFundingRateRaw: "50000",
+      side: "Short",
+      entrySec: t0,
+      exitSec: t0 + 2 * 86_400,
+    });
+    assert.ok(Math.abs(realizedShort.carryCostBps - -1.5) < 1e-9);
+
+    const onchainRes = simulateEventBacktest({
+      event,
+      oracleHistory,
+      bracketHistories,
+      fundingRateRaw: "50000",
+      fundingHistory,
+      parclSpreadSlipBps: 30,
+      polySpreadSlipBps: 100,
+      polyBaseFeeBps: 1000,
+      config,
+      nowSec: t0 + 5 * 86_400,
+    });
+    assert.equal(onchainRes.trades.length, 1);
+    assert.equal(onchainRes.trades[0].fundingSource, "onchain_hourly");
+    assert.equal(onchainRes.trades[0].fundingObservedHours, 3);
+    assert.ok(Math.abs(onchainRes.trades[0].fundingCarryCostBps - 1.5) < 1e-9);
   });
 });

@@ -2,6 +2,7 @@ import {
   FUNDING_SCALE,
   priceToNumber,
   sizeToNumber,
+  type FundingHistoryPoint,
   type Market,
   type OracleHistoryPoint,
   type OrderbookResponse,
@@ -31,7 +32,7 @@ export type ParclCityMarket = (typeof PARCL_REAL_ESTATE_CITIES)[number];
 export const DISCLAIMER_TEXT =
   "DISCLAIMER: Open-source research & backtesting tool for educational purposes only — NOT financial advice. " +
   "Cross-venue housing pricing carries material basis risk (open-ended bracket tail censoring, Parcl City vs. Metro index definitions, " +
-  "discretization between binary brackets and linear perpetuals), historical funding-rate approximation error (live funding applied as proxy), " +
+  "discretization between binary brackets and linear perpetuals), hourly funding-rate carry risk, " +
   "and thin orderbook liquidity limits on both venues. Verify exact contract specs before trading.";
 
 // ---------------------------------------------------------------------------
@@ -335,6 +336,8 @@ export interface BacktestTrade {
   parclFeeBps: number;
   parclSpreadSlipBps: number;
   fundingCarryCostBps: number;
+  fundingSource: "onchain_hourly" | "live_proxy" | "excluded";
+  fundingObservedHours: number;
   polySpreadSlipBps: number;
   polyFeeBps: number;
   parclOnlyNetPnlBps: number;
@@ -391,6 +394,7 @@ export interface BacktestReport {
     maxEvents: number;
     parclFeeSource: string;
     polyFeeModelSummary: string;
+    fundingSourceSummary: string;
   };
   summary: BacktestSummary;
   events: BacktestEventResult[];
@@ -1121,6 +1125,57 @@ export function computeParclFundingCarryCostBps(
 }
 
 /**
+ * Integrate realized Parcl V4 hourly FundingApplied events over (entrySec, exitSec].
+ * Sign convention: positive = cost (drag on PnL), negative = carry earned.
+ * Falls back to constant `fallbackFundingRateRaw` only when `fundingHistory` is omitted or empty.
+ */
+export function computeRealizedFundingCarryCostBps(params: {
+  fundingHistory?: FundingHistoryPoint[];
+  fallbackFundingRateRaw: string | bigint | number;
+  side: "Long" | "Short";
+  entrySec: number;
+  exitSec: number;
+}): {
+  carryCostBps: number;
+  source: "onchain_hourly" | "live_proxy";
+  observedHours: number;
+} {
+  const { fundingHistory, fallbackFundingRateRaw, side, entrySec, exitSec } = params;
+  const entryMs = entrySec * 1000;
+  const exitMs = exitSec * 1000;
+
+  if (fundingHistory && fundingHistory.length > 0 && exitMs > entryMs) {
+    let sumRateBps = 0;
+    let observedHours = 0;
+    for (const pt of fundingHistory) {
+      if (pt.timestamp > entryMs && pt.timestamp <= exitMs) {
+        sumRateBps += (Number(BigInt(pt.fundingRate)) / FUNDING_SCALE) * 10_000;
+        observedHours++;
+      }
+    }
+    if (observedHours > 0) {
+      return {
+        carryCostBps: side === "Long" ? sumRateBps : -sumRateBps,
+        source: "onchain_hourly",
+        observedHours,
+      };
+    }
+  }
+
+  const holdingHours = Math.max(24, (exitSec - entrySec) / 3600);
+  const fallback = computeParclFundingCarryCostBps(
+    fallbackFundingRateRaw,
+    side,
+    holdingHours,
+  );
+  return {
+    carryCostBps: fallback.carryCostBps,
+    source: "live_proxy",
+    observedHours: 0,
+  };
+}
+
+/**
  * Polymarket standard CLOB dynamic taker fee formula:
  *   feeUsd = shares * feeRate * p * (1 - p), where feeRate = baseFeeBps / 10_000.
  * For a trade of `notionalUsd = shares * p`, this simplifies to:
@@ -1400,6 +1455,7 @@ export function simulateEventBacktest(params: {
   oracleHistory: OracleHistoryPoint[];
   bracketHistories: Map<string, PolymarketPricePoint[]>;
   fundingRateRaw: string | bigint | number;
+  fundingHistory?: FundingHistoryPoint[];
   parclSpreadSlipBps: number;
   polySpreadSlipBps: number;
   polyBaseFeeBps: number;
@@ -1411,6 +1467,7 @@ export function simulateEventBacktest(params: {
     oracleHistory,
     bracketHistories,
     fundingRateRaw,
+    fundingHistory,
     parclSpreadSlipBps,
     polySpreadSlipBps,
     polyBaseFeeBps,
@@ -1651,12 +1708,21 @@ export function simulateEventBacktest(params: {
 
     const parclFeeBps = 2 * config.parclFeePerSideBps;
     const effParclSpreadBps = config.parclMaker ? 0 : parclSpreadSlipBps;
-    const rawFunding = computeParclFundingCarryCostBps(
-      fundingRateRaw,
-      parclSide,
-      holdingHours,
-    ).carryCostBps;
-    const fundingCarryCostBps = config.excludeFunding ? 0 : rawFunding;
+    let fundingCarryCostBps = 0;
+    let fundingSource: BacktestTrade["fundingSource"] = "excluded";
+    let fundingObservedHours = 0;
+    if (!config.excludeFunding) {
+      const realized = computeRealizedFundingCarryCostBps({
+        fundingHistory,
+        fallbackFundingRateRaw: fundingRateRaw,
+        side: parclSide,
+        entrySec: entry.timestampSec,
+        exitSec: exit.timestampSec,
+      });
+      fundingCarryCostBps = realized.carryCostBps;
+      fundingSource = realized.source;
+      fundingObservedHours = realized.observedHours;
+    }
 
     // Probability-weighted strip taker fee across all brackets: sum_i w_i * base_fee * (1 - p_i)
     const polyFeePremBps =
@@ -1698,6 +1764,8 @@ export function simulateEventBacktest(params: {
       parclFeeBps,
       parclSpreadSlipBps: effParclSpreadBps,
       fundingCarryCostBps,
+      fundingSource,
+      fundingObservedHours,
       polySpreadSlipBps: effPolySpreadSlipBps,
       polyFeeBps: effPolyFeeBps,
       parclOnlyNetPnlBps,
@@ -2109,6 +2177,7 @@ export function formatBacktestTable(report: BacktestReport): string {
   lines.push(
     `Parcl V4 Fee: ${report.config.parclFeePerSideBps} bps/side (${report.config.parclMaker ? "Maker" : "Taker"}, ${report.config.parclFeeSource})`,
   );
+  lines.push(`Parcl V4 Funding: ${report.config.fundingSourceSummary}`);
   lines.push(`Polymarket Fee Model: ${report.config.polyFeeModelSummary}`);
   lines.push("-".repeat(120));
 

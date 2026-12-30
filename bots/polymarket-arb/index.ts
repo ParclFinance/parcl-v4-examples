@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import {
   ParclV4Client,
+  type FundingHistoryPoint,
   type Market,
   type OracleHistoryPoint,
   type OrderbookResponse,
@@ -378,9 +379,10 @@ async function runBacktestMode(opts: CliOptions): Promise<BacktestReport> {
     }
   }
 
-  // Cache Parcl V4 oracle histories and live orderbooks per marketId
+  // Cache Parcl V4 oracle histories, hourly funding histories, and live orderbooks per marketId
   const oracleCache = new Map<number, Promise<OracleHistoryPoint[]>>();
   const parclBookCache = new Map<number, Promise<OrderbookResponse>>();
+  const fundingHistoryCache = new Map<string, Promise<FundingHistoryPoint[]>>();
 
   const getOracle = (marketId: number): Promise<OracleHistoryPoint[]> => {
     let p = oracleCache.get(marketId);
@@ -395,6 +397,21 @@ async function runBacktestMode(opts: CliOptions): Promise<BacktestReport> {
     if (!p) {
       p = client.getOrderbook(marketId);
       parclBookCache.set(marketId, p);
+    }
+    return p;
+  };
+  const getFundingHistory = (
+    marketId: number,
+    startSec: number,
+    endSec: number,
+  ): Promise<FundingHistoryPoint[]> => {
+    const key = `${marketId}:${startSec}:${endSec}`;
+    let p = fundingHistoryCache.get(key);
+    if (!p) {
+      p = client
+        .getFundingHistoryRange(marketId, startSec * 1000, endSec * 1000)
+        .catch(() => []);
+      fundingHistoryCache.set(key, p);
     }
     return p;
   };
@@ -501,20 +518,26 @@ async function runBacktestMode(opts: CliOptions): Promise<BacktestReport> {
       : settleSec - 92 * 86_400;
     const endSec = Math.min(settleSec + 3600, nowSec);
 
-    // Fetch chunked v2 price history for all brackets of this event
+    // Fetch historical hourly FundingApplied series & chunked Polymarket v2 price history in parallel
+    const [fundingHistory, histList] = await Promise.all([
+      opts.excludeFunding
+        ? Promise.resolve<FundingHistoryPoint[]>([])
+        : getFundingHistory(market.marketId, startSec - 86_400, endSec + 86_400),
+      Promise.all(
+        event.brackets.map(async (b) => {
+          const pts = await fetchPolymarketPriceHistoryChunked({
+            tokenId: b.yesTokenId,
+            startSec,
+            endSec,
+            bucketSeconds: 3600,
+            windowDays: 14,
+          });
+          return [b.yesTokenId, pts] as const;
+        }),
+      ),
+    ]);
+
     const bracketHistories = new Map<string, PolymarketPricePoint[]>();
-    const histList = await Promise.all(
-      event.brackets.map(async (b) => {
-        const pts = await fetchPolymarketPriceHistoryChunked({
-          tokenId: b.yesTokenId,
-          startSec,
-          endSec,
-          bucketSeconds: 3600,
-          windowDays: 14,
-        });
-        return [b.yesTokenId, pts] as const;
-      }),
-    );
     for (const [tokenId, pts] of histList) {
       bracketHistories.set(tokenId, pts);
     }
@@ -524,6 +547,7 @@ async function runBacktestMode(opts: CliOptions): Promise<BacktestReport> {
       oracleHistory,
       bracketHistories,
       fundingRateRaw: market.fundingRate,
+      fundingHistory,
       parclSpreadSlipBps,
       polySpreadSlipBps,
       polyBaseFeeBps,
@@ -534,6 +558,15 @@ async function runBacktestMode(opts: CliOptions): Promise<BacktestReport> {
   }
 
   const summary = summarizeBacktest(eventResults, opts.notionalUsd);
+  const allTrades = eventResults.flatMap((e) => e.trades);
+  const onchainTrades = allTrades.filter((t) => t.fundingSource === "onchain_hourly").length;
+  const fundingSourceSummary = opts.excludeFunding
+    ? "excluded (--ex-funding)"
+    : allTrades.length > 0 && onchainTrades === allTrades.length
+      ? "100% on-chain hourly via /v1/markets/:id/funding-history"
+      : onchainTrades > 0
+        ? `on-chain hourly (${onchainTrades}/${allTrades.length} trades; fallback live rate otherwise)`
+        : "fallback live rate (historical endpoint returned no points)";
   const polyFeeModelSummary =
     opts.polyFeeOverrideBps !== null
       ? `flat override (${opts.polyFeeOverrideBps} bps on Polymarket notional)`
@@ -548,6 +581,7 @@ async function runBacktestMode(opts: CliOptions): Promise<BacktestReport> {
       maxEvents: opts.maxEvents,
       parclFeeSource,
       polyFeeModelSummary,
+      fundingSourceSummary,
     },
     summary,
     events: eventResults,
