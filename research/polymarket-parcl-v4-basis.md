@@ -78,7 +78,7 @@ Polymarket charges 0% fees to resting makers. Moving the Polymarket leg from tak
 
 ---
 
-## 3. Threshold sensitivity, city tiers, and capacity economics
+## 3. Threshold sensitivity, funding carry, leveraged ROE, and capacity economics
 
 Parcl V4 hedge costs split into two tiers on December 30 L2 books ($500 round-trip walk plus 20 bps Tier-0 taker fee):
 
@@ -97,7 +97,37 @@ That tier split drives the sequential 8-city replay (valid uncensored days, prob
 | `>= 100 bps` | 12 | 15d | +207.9 bps | +17.1 / -29.3 bps | +126.6 / +84.1 bps (92%) | +205.9 / +182.5 bps |
 | `>= 125 bps` | 10 | 22d | +243.4 bps | +45.2 / -12.6 bps | +160.6 / +94.6 bps (100%) | +241.4 / +194.0 bps |
 
-Treat these sample sizes with caution. This is one bearish quarter in which 7 of 8 cities fell, NYC accounts for 7 of 18 trades (39%), four cities have `n = 1`, and the high San Francisco and Los Angeles bars reflect long OTM put convexity below the lower collar on December 30. On wide Parcl V4 books, 50 to 90 bps signals still lose money when taker-hedged, and none of these numbers deduct realized Parcl V4 funding carry.
+Treat these sample sizes with caution. This is one bearish quarter in which 7 of 8 cities fell, NYC accounts for 7 of 18 trades (39%), four cities have `n = 1`, and the high San Francisco and Los Angeles bars reflect long OTM put convexity below the lower collar on December 30. On wide Parcl V4 books, 50 to 90 bps signals still lose money when taker-hedged.
+
+### Funding sensitivity and break-even carry
+
+The tables above zero out funding via `--ex-funding` because Parcl V4's public endpoints expose current hourly funding rates (`/v1/markets/{id}/funding`) without a historical October through December hourly archive. Back-projecting December 30 live rates onto October trades is a sensitivity test, never realized Q4 funding, yet it reveals how sharply perpetual carry dominates multi-week holds.
+
+| Regime ($500 linear, n = 18, >=50 bps) | Ex-funding mean / med (WR) | Live Dec 30 funding proxy mean / med (WR) |
+| :--- | ---: | ---: |
+| Regime 1 (cross-venue taker) | -49.1 / -87.6 bps (22%) | -20.2 / -71.3 bps (33%) |
+| Regime 3 (Polymarket maker + Parcl taker) | +65.9 / +30.1 bps (56%) | +94.8 / +24.6 bps (56%) |
+| Regime 4 (dual maker upper bound) | +145.7 / +101.7 bps (94%) | +174.7 / +116.6 bps (78%) |
+
+On 3-to-6-day convergence turns, funding is secondary: NYC (Oct 8 to 11, 3d) breaks even at -87%/yr adverse funding, and Austin (Oct 4 to 7, 3d) breaks even at +248%/yr. On 30-to-80-day holds, Parcl V4 funding (`±7%` to `±47%/yr`, or `±175` to `±1,180 bps/quarter`) overwhelms the cross-venue basis:
+
+- In San Francisco (Oct 12 to Dec 30, 79d, Short Parcl), ex-funding Regime 3 was +406.1 bps with a break-even adverse funding rate of -19%/yr. Applying SF's live -30.5%/yr rate (+660.9 bps cost paid by shorts) flips the trade to -254.8 bps.
+- In NYC (Oct 23 to Nov 20, 28d, Short Parcl), ex-funding Regime 3 was +78.6 bps (break-even -10%/yr). Applying NYC's live -37.2%/yr rate (+285.5 bps cost) flips it to -206.9 bps.
+- Carry-aligned shorts in positive-funding markets move the opposite way: Miami (Nov 25 to Dec 28, 33d, +29.1%/yr) earns +263.1 bps carry (climbing from +46.5 bps to +309.7 bps), Chicago (Oct 5 to Dec 23, 79d, +7.0%/yr) earns +151.7 bps (from +300.7 bps to +452.4 bps), and Los Angeles (87d at +44.6%/yr) adds +1,063.7 bps under the live proxy.
+
+Across the full 18-trade sample, positive-funding cities lift Regime 3's mean from +65.9 bps to +94.8 bps under the live proxy, while negative-funding cities pull the median down from +30.1 bps to +24.6 bps and cut Regime 4's win rate from 94% to 78%. Any live strategy must screen entries by expected net carry (`gross_basis - hedge_cost - expected_funding_over_horizon`) and size down whenever funding runs against the Parcl leg.
+
+### Cross-venue leverage and ROE economics
+
+Polymarket requires 100% upfront USDC with zero margin leverage, yet its 3.8% to 14.6% bracket grids create ~17x structural delta leverage ($\kappa \approx 5.8\%$). Polymarket is therefore the smaller equity bucket (~$580 per $10,000 of linear housing exposure), while Parcl V4's margin leverage (up to 10x Tier-0 initial margin up to $500k notional, 5% maintenance margin) governs cross-venue capital efficiency:
+
+| Parcl V4 leverage | Combined equity / $1 linear | ROE multiplier | Regime 3 ex-fund ROE / trade (mean / med) |
+| :--- | ---: | ---: | ---: |
+| 1x unlevered baseline | 1.058x | 0.95x | +0.63% / +0.28% |
+| 5x operational (20% buffer) | 0.258x | 3.9x | +2.67% / +1.08% |
+| 10x Tier-0 max IM (10% IM) | 0.158x | 6.3x | +4.47% / +1.72% |
+
+Under the live Dec 30 funding proxy at 5x operational leverage, Regime 3 averages +3.97% ROE per trade (+0.93% median, median 9-day hold). The operational limit is siloed margin: Polymarket (Polygon) and Parcl V4 do not cross-margin. At 10x on Parcl V4 (10% IM, 5% MM), a 5% adverse move liquidates the Parcl hedge even while the Polymarket strip sits in the money, because Polymarket cash remains locked until unwind or settlement. Running 3x to 5x operational leverage on Parcl V4 (2.6x to 3.9x combined ROE multiplier) balances liquidation headroom against capital efficiency.
 
 ### Why no institutional desk is delta-hedging these books
 
@@ -127,8 +157,8 @@ Aggregate net portfolio delta $\Delta_{\text{net}} = \sum_i q_i \cdot (\partial 
 ### 4. Manage the 7:50 AM ET daily oracle cliff and Parcl V4 price bands
 Parcl Labs publishes one daily index print at approximately 7:50 AM ET (12:50 UTC EST / 11:50 UTC EDT). Between prints, the oracle stays flat for 24 hours while Parcl V4 mark price (`impact_mid`) and Polymarket trade continuously. Pull or widen resting quotes on both venues immediately ahead of the 7:50 AM ET release to avoid stale-quote adverse selection on the daily jump. Keep Parcl V4 limit prices inside the protocol's `±10%` oracle price bands.
 
-### 5. Budget for tick size, collateral carry, funding, and `parcl_id` checks
-On Polymarket, a `0.01` tick equals 100 bps of payout, which is a 1,000 bps minimum spread on a $0.10 share. On capital carry, Parcl V4 Tier-0 RealEstate initial margin is 10% (10x max leverage up to $500k notional). Holding a conservative 20% collateral buffer on Parcl V4 (5x effective leverage) plus 5.8% locked Polymarket strip capital at 6% USDC yield costs about 38 bps of linear notional over a full 90-day hold, or ~6 bps across a 14-day convergence turn, before Parcl V4's variable funding rate. Verify exact city vs. metro `parcl_id` definitions and hardcoded `sqftMultiplier` $M$ in every Polymarket event description before linking a contract (older June and September NYC and DC events used different city-vs-metro feeds; our analyzer flags >15% structural gaps automatically).
+### 5. Budget for tick size, USDC opportunity cost, and `parcl_id` checks
+On Polymarket, a `0.01` tick equals 100 bps of payout, which is a 1,000 bps minimum spread on a $0.10 share. At 6% risk-free USDC yield, holding the 20% Parcl V4 operational buffer plus 5.8% locked Polymarket strip capital costs about 38 bps of linear notional over a full 90-day hold, or ~6 bps across a 14-day convergence turn, on top of Parcl V4's variable funding rate. Verify exact city vs. metro `parcl_id` definitions and hardcoded `sqftMultiplier` $M$ in every Polymarket event description before linking a contract (older June and September NYC and DC events used different city-vs-metro feeds; our analyzer flags >15% structural gaps automatically).
 
 ---
 
@@ -163,6 +193,9 @@ node bots/polymarket-arb/index.ts --mode backtest --notional 500 --min-edge-bps 
 # Regime 3: 0%-fee Polymarket maker + Parcl V4 taker hedge (50 bps and 100 bps triggers)
 node bots/polymarket-arb/index.ts --mode backtest --notional 500 --min-edge-bps 50 --max-events 20 --poly-maker --ex-funding --format md
 node bots/polymarket-arb/index.ts --mode backtest --notional 500 --min-edge-bps 100 --max-events 20 --poly-maker --ex-funding --format md
+
+# Regime 3 with live Dec 30 funding proxy (omit --ex-funding)
+node bots/polymarket-arb/index.ts --mode backtest --notional 500 --min-edge-bps 50 --max-events 20 --poly-maker --format md
 
 # Regime 4: Dual maker upper bound (0%-fee Poly maker + 1 bp/side Parcl V4 post-only)
 node bots/polymarket-arb/index.ts --mode backtest --notional 500 --min-edge-bps 50 --max-events 20 --poly-maker --parcl-maker --ex-funding --format md
