@@ -15,6 +15,9 @@ parcl-v4-examples/
 ├── SKILL.md                             # Drop-in agent skill for Claude Code / Codex / OpenCode
 ├── shared/
 │   └── parcl-v4.ts                      # Zero-dep client, Ed25519 AgentKeySigner, tx builders & event parser
+├── research/
+│   ├── polymarket-parcl-v4-basis.md     # Q4 2026 empirical Polymarket <-> Parcl V4 housing basis study + charts
+│   └── charts/                          # High-DPI PNG charts (convergence, execution regimes, 8-city edge map)
 ├── bots/
 │   ├── housing-momentum/                # 14d/30d ROC + 20d SMA trend bot (--dry-run, --live, --roundtrip-test, --loop)
 │   ├── passive-market-maker/            # Post-only 2-sided quoter with inventory skew & ModifyOrder hygiene
