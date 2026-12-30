@@ -310,6 +310,7 @@ export interface BacktestDailyPoint {
   isTailCensored: boolean;
   rawProbSum: number;
   dominantBracketProb: number;
+  weightedOneMinusP: number;
 }
 
 export interface BacktestTrade {
@@ -1477,6 +1478,12 @@ export function simulateEventBacktest(params: {
 
     const divergenceBps =
       ((dist.impliedMidPerSqft - op.priceUsd) / op.priceUsd) * 10_000;
+    const weightedOneMinusP = bracketInputs.reduce((acc, b) => {
+      if (b.midProb <= 0) return acc;
+      const w = b.midProb / rawProbSum;
+      const clampedP = Math.max(0.05, Math.min(0.95, b.midProb));
+      return acc + w * (1 - clampedP);
+    }, 0);
 
     dailySeries.push({
       dateIso: new Date(op.time * 1000).toISOString().slice(0, 10),
@@ -1489,6 +1496,7 @@ export function simulateEventBacktest(params: {
       isTailCensored: dist.tailMassPct >= config.maxTailMassPct,
       rawProbSum: dist.rawProbSum,
       dominantBracketProb: dist.dominantBracketProb,
+      weightedOneMinusP,
     });
   }
 
@@ -1596,12 +1604,16 @@ export function simulateEventBacktest(params: {
     const sideSign = direction === "LONG_PARCL_SHORT_POLY" ? 1 : -1;
     const parclSide: "Long" | "Short" = sideSign === 1 ? "Long" : "Short";
 
-    // Walk forward to find exit: convergence (|div| <= 25 bps or sign flip) on a valid day or final day
+    // Walk forward to find exit: convergence (|div| <= 25 bps or sign flip) on a valid uncensored day or final day
     let exitIdx = lastIdx;
     for (let j = i + 1; j <= lastIdx; j++) {
       const pt = dailySeries[j];
       const sameSign = sideSign * pt.divergenceBps > 0;
-      if ((!sameSign || Math.abs(pt.divergenceBps) <= 25) && isValidSum(pt.rawProbSum)) {
+      if (
+        (!sameSign || Math.abs(pt.divergenceBps) <= 25) &&
+        !pt.isTailCensored &&
+        isValidSum(pt.rawProbSum)
+      ) {
         exitIdx = j;
         break;
       }
@@ -1646,12 +1658,11 @@ export function simulateEventBacktest(params: {
     ).carryCostBps;
     const fundingCarryCostBps = config.excludeFunding ? 0 : rawFunding;
 
-    const { feeBpsOfNotional: polyFeePremBps } = computePolymarketFeeUsd({
-      notionalUsd: config.notionalUsd,
-      executionPrice: Math.max(0.05, Math.min(0.95, entry.dominantBracketProb)),
-      baseFeeBps: polyBaseFeeBps,
-      flatOverrideBps: config.polyFeeOverrideBps,
-    });
+    // Probability-weighted strip taker fee across all brackets: sum_i w_i * base_fee * (1 - p_i)
+    const polyFeePremBps =
+      config.polyFeeOverrideBps !== null
+        ? config.polyFeeOverrideBps
+        : polyBaseFeeBps * entry.weightedOneMinusP;
     const effPolyFeeBps = config.polyMaker ? 0 : stripCapitalRatio * polyFeePremBps * polyLegs;
     const effPolySpreadSlipBps = config.polyMaker ? 0 : polySpreadSlipBps * polyLegs;
 

@@ -251,11 +251,21 @@ async function runLiveMode(opts: CliOptions): Promise<LiveScanReport> {
       Promise.all(event.brackets.map((b) => fetchPolymarketFeeRate(b.yesTokenId))),
     ]);
 
+    const oracleNowLive = Number(market.oraclePrice) / 1e8;
+    const boundsLive = event.brackets.flatMap((b) => [b.lowUsd, b.highUsd]).filter((v): v is number => v !== null);
+    const approxKappaLive =
+      oracleNowLive > 0 && boundsLive.length >= 2
+        ? Math.max(
+            0.02,
+            Math.min(0.5, (Math.max(...boundsLive) - Math.min(...boundsLive)) / (2 * oracleNowLive * event.sqftMultiplier)),
+          )
+        : 0.06;
+
     const polyExecutions = event.brackets.map((b, idx) => {
       const weight =
         rawProbSum > 0 ? Math.max(0, b.outcomeYesPrice) / rawProbSum : 1 / event.brackets.length;
-      // Size each bracket walk proportionally to its weight (min $10 to probe real top depth)
-      const bracketNotional = Math.max(10, opts.notionalUsd * weight);
+      // Size each bracket walk to linear-strip Polymarket share capital (notional * kappa * weight, min $5)
+      const bracketNotional = Math.max(5, opts.notionalUsd * approxKappaLive * weight);
       return walkPolymarketOrderbook(
         b,
         polyBooks[idx],
@@ -433,6 +443,17 @@ async function runBacktestMode(opts: CliOptions): Promise<BacktestReport> {
         (s, b) => s + Math.max(0, b.outcomeYesPrice),
         0,
       );
+      const oracleNow = Number(market.oraclePrice) / 1e8;
+      const boundsNow = event.brackets
+        .flatMap((b) => [b.lowUsd, b.highUsd])
+        .filter((v): v is number => v !== null);
+      const approxKappaNow =
+        oracleNow > 0 && boundsNow.length >= 2
+          ? Math.max(
+              0.02,
+              Math.min(0.5, (Math.max(...boundsNow) - Math.min(...boundsNow)) / (2 * oracleNow * event.sqftMultiplier)),
+            )
+          : 0.06;
       const bracketExecs = await Promise.all(
         event.brackets.map(async (b) => {
           const [book, feeRate] = await Promise.all([
@@ -447,11 +468,11 @@ async function runBacktestMode(opts: CliOptions): Promise<BacktestReport> {
             rawProbSumNow > 0
               ? Math.max(0, b.outcomeYesPrice) / rawProbSumNow
               : 1 / event.brackets.length;
-          const bracketNotional = Math.max(10, opts.notionalUsd * weight);
+          // Walk actual linear-replicating share capital per bracket (notional * kappa * weight, min $5)
+          const bracketNotional = Math.max(5, opts.notionalUsd * approxKappaNow * weight);
           return walkPolymarketOrderbook(b, book, bracketNotional, feeRate);
         }),
       );
-      const oracleNow = Number(market.oraclePrice) / 1e8;
       if (oracleNow > 0) {
         const distNow = computeDistributionSummary({
           brackets: bracketExecs.map((pe) => ({
