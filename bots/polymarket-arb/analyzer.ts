@@ -287,12 +287,16 @@ export interface BacktestConfig {
   notionalUsd: number;
   minEdgeBps: number;
   parclMaker: boolean;
+  polyMaker?: boolean;
+  excludeFunding?: boolean;
   parclFeePerSideBps: number;
   polyFeeOverrideBps: number | null;
   defaultParclSpreadSlipBps: number;
   defaultPolySpreadSlipBps: number;
   defaultPolyBaseFeeBps: number;
   maxTailMassPct: number;
+  minProbSum?: number;
+  maxProbSum?: number;
 }
 
 export interface BacktestDailyPoint {
@@ -322,6 +326,9 @@ export interface BacktestTrade {
   exitOraclePerSqft: number;
   exitPolyImpliedPerSqft: number;
   entryGrossDivergenceBps: number;
+  stripCapitalRatio: number;
+  isEarlyExit: boolean;
+  polyLegs: number;
   parclGrossPnlBps: number;
   basisGrossConvergenceBps: number;
   parclFeeBps: number;
@@ -365,9 +372,11 @@ export interface BacktestSummary {
   avgTotalCostParclOnlyBps: number;
   avgTotalCostCrossVenueBps: number;
   avgParclOnlyNetPnlBps: number;
+  medianParclOnlyNetPnlBps: number;
   totalParclOnlyNetPnlUsd: number;
   parclOnlyWinRatePct: number;
   avgCrossVenueNetPnlBps: number;
+  medianCrossVenueNetPnlBps: number;
   totalCrossVenueNetPnlUsd: number;
   crossVenueWinRatePct: number;
   maxDrawdownCrossVenueUsd: number;
@@ -1218,9 +1227,25 @@ export function analyzeLiveOpportunity(params: {
     computeParclFundingCarryCostBps(parclMarket.fundingRate, parclSide, hoursToSettlement);
   const parclAnnualFundingPct = (hourlyFundingBps / 10_000) * 24 * 365 * 100;
 
-  // 3. Polymarket CLOB spread/slippage & dynamic fee drag across probability-weighted brackets
+  // 3. Polymarket CLOB spread/slippage & dynamic fee drag scaled to linear home-index notional.
+  // Replicating $1 of linear home-index exposure across [kMin, kMax] requires capital ratio
+  // kappa = (I - kMin)/S (long Poly) or (kMax - I)/S (short Poly), typically 3%–10% of linear notional.
+  const kMinPerSqft = (distribution.minBoundaryUsd - distribution.stepUsd / 2) / event.sqftMultiplier;
+  const kMaxPerSqft = (distribution.maxBoundaryUsd + distribution.stepUsd / 2) / event.sqftMultiplier;
+  const stripCapitalRatio =
+    parclMarkPerSqft > 0
+      ? Math.max(
+          0.01,
+          Math.min(
+            1,
+            direction === "SHORT_PARCL_LONG_POLY"
+              ? (distribution.impliedMidPerSqft - kMinPerSqft) / parclMarkPerSqft
+              : (kMaxPerSqft - distribution.impliedMidPerSqft) / parclMarkPerSqft,
+          ),
+        )
+      : 0.05;
+
   const rawProbSum = polyExecutions.reduce((s, pe) => s + Math.max(0, pe.midPrice), 0);
-  let polyWeightedSpreadSlipBps = 0;
   let polyTotalFeeUsd = 0;
   let polyWeightedFillRatio = 0;
   let observedBaseFeeBps = 0;
@@ -1235,13 +1260,9 @@ export function analyzeLiveOpportunity(params: {
       direction === "LONG_PARCL_SHORT_POLY" ? pe.sellWalk : pe.buyWalk;
     const execPrice = polyWalk.vwapPrice ?? (direction === "LONG_PARCL_SHORT_POLY" ? pe.bestBid : pe.bestAsk) ?? pe.midPrice;
 
-    // Half-spread + depth slippage in payout-normalized bps (|execPrice - midPrice| / max(midPrice, 0.05) weighted)
-    const halfSpreadProb = Math.abs(execPrice - pe.midPrice);
-    const bracketSlipBps = (halfSpreadProb / Math.max(pe.midPrice, 0.05)) * 10_000;
-    polyWeightedSpreadSlipBps += w * bracketSlipBps;
     polyWeightedFillRatio += w * (polyWalk.fillRatio > 0 ? polyWalk.fillRatio : 0);
 
-    const allocNotional = notionalUsd * w;
+    const allocNotional = notionalUsd * stripCapitalRatio * w;
     const { feeUsd } = computePolymarketFeeUsd({
       notionalUsd: allocNotional,
       executionPrice: execPrice,
@@ -1260,7 +1281,7 @@ export function analyzeLiveOpportunity(params: {
           10_000
       : 0;
 
-  const polyBookSpreadSlipBps = Math.max(polyWeightedSpreadSlipBps, polyImpliedShiftBps);
+  const polyBookSpreadSlipBps = Math.max(0, polyImpliedShiftBps);
   const polyFeeBps = notionalUsd > 0 ? (polyTotalFeeUsd / notionalUsd) * 10_000 : 0;
   const polyFeeModel =
     polyFeeOverrideBps !== null
@@ -1545,15 +1566,27 @@ export function simulateEventBacktest(params: {
   }
 
   // Simulate non-overlapping hold-to-convergence / hold-to-settlement trades:
-  // Enter when |divergenceBps| >= minEdgeBps and !isTailCensored (and at least 1 day before end).
-  // Exit when divergence converges within 25 bps (or flips sign) OR at final settlement day.
+  // Enter when |divergenceBps| >= minEdgeBps, !isTailCensored, and rawProbSum in [minProbSum, maxProbSum].
+  // Exit when divergence converges within 25 bps (or flips sign) on a valid day OR at final settlement day.
+  const minProbSum = config.minProbSum ?? 0.92;
+  const maxProbSum = config.maxProbSum ?? 1.12;
+  const kMinPerSqft =
+    (firstDistCheck.minBoundaryUsd - firstDistCheck.stepUsd / 2) / event.sqftMultiplier;
+  const kMaxPerSqft =
+    (firstDistCheck.maxBoundaryUsd + firstDistCheck.stepUsd / 2) / event.sqftMultiplier;
+  const isValidSum = (sum: number): boolean => sum >= minProbSum && sum <= maxProbSum;
+
   const trades: BacktestTrade[] = [];
   const lastIdx = dailySeries.length - 1;
   let i = 0;
 
   while (i < lastIdx) {
     const entry = dailySeries[i];
-    if (entry.isTailCensored || Math.abs(entry.divergenceBps) < config.minEdgeBps) {
+    if (
+      entry.isTailCensored ||
+      !isValidSum(entry.rawProbSum) ||
+      Math.abs(entry.divergenceBps) < config.minEdgeBps
+    ) {
       i++;
       continue;
     }
@@ -1563,12 +1596,12 @@ export function simulateEventBacktest(params: {
     const sideSign = direction === "LONG_PARCL_SHORT_POLY" ? 1 : -1;
     const parclSide: "Long" | "Short" = sideSign === 1 ? "Long" : "Short";
 
-    // Walk forward to find exit: convergence (|div| <= 25 bps or sign flip) or final day
+    // Walk forward to find exit: convergence (|div| <= 25 bps or sign flip) on a valid day or final day
     let exitIdx = lastIdx;
     for (let j = i + 1; j <= lastIdx; j++) {
       const pt = dailySeries[j];
       const sameSign = sideSign * pt.divergenceBps > 0;
-      if (!sameSign || Math.abs(pt.divergenceBps) <= 25) {
+      if ((!sameSign || Math.abs(pt.divergenceBps) <= 25) && isValidSum(pt.rawProbSum)) {
         exitIdx = j;
         break;
       }
@@ -1577,6 +1610,8 @@ export function simulateEventBacktest(params: {
     const exit = dailySeries[exitIdx];
     const holdingHours = Math.max(24, (exit.timestampSec - entry.timestampSec) / 3600);
     const holdingDays = holdingHours / 24;
+    const isEarlyExit = exitIdx < lastIdx;
+    const polyLegs = isEarlyExit ? 2 : 1;
 
     const parclGrossPnlBps =
       (sideSign * (exit.parclOraclePerSqft - entry.parclOraclePerSqft) / entry.parclOraclePerSqft) *
@@ -1591,20 +1626,34 @@ export function simulateEventBacktest(params: {
         entry.parclOraclePerSqft) *
       10_000;
 
+    // Static linear-replicating strip capital ratio kappa = Poly USD deployed / $1 linear home notional
+    const stripCapitalRatio = Math.max(
+      0.01,
+      Math.min(
+        1,
+        direction === "SHORT_PARCL_LONG_POLY"
+          ? (entry.polyImpliedPerSqft - kMinPerSqft) / entry.parclOraclePerSqft
+          : (kMaxPerSqft - entry.polyImpliedPerSqft) / entry.parclOraclePerSqft,
+      ),
+    );
+
     const parclFeeBps = 2 * config.parclFeePerSideBps;
     const effParclSpreadBps = config.parclMaker ? 0 : parclSpreadSlipBps;
-    const { carryCostBps: fundingCarryCostBps } = computeParclFundingCarryCostBps(
+    const rawFunding = computeParclFundingCarryCostBps(
       fundingRateRaw,
       parclSide,
       holdingHours,
-    );
+    ).carryCostBps;
+    const fundingCarryCostBps = config.excludeFunding ? 0 : rawFunding;
 
-    const { feeBpsOfNotional: polyFeeBps } = computePolymarketFeeUsd({
+    const { feeBpsOfNotional: polyFeePremBps } = computePolymarketFeeUsd({
       notionalUsd: config.notionalUsd,
       executionPrice: Math.max(0.05, Math.min(0.95, entry.dominantBracketProb)),
       baseFeeBps: polyBaseFeeBps,
       flatOverrideBps: config.polyFeeOverrideBps,
     });
+    const effPolyFeeBps = config.polyMaker ? 0 : stripCapitalRatio * polyFeePremBps * polyLegs;
+    const effPolySpreadSlipBps = config.polyMaker ? 0 : polySpreadSlipBps * polyLegs;
 
     const parclOnlyNetPnlBps =
       parclGrossPnlBps - parclFeeBps - effParclSpreadBps - fundingCarryCostBps;
@@ -1613,8 +1662,8 @@ export function simulateEventBacktest(params: {
       parclFeeBps -
       effParclSpreadBps -
       fundingCarryCostBps -
-      polySpreadSlipBps -
-      polyFeeBps;
+      effPolySpreadSlipBps -
+      effPolyFeeBps;
 
     trades.push({
       eventId: event.eventId,
@@ -1630,13 +1679,16 @@ export function simulateEventBacktest(params: {
       exitOraclePerSqft: exit.parclOraclePerSqft,
       exitPolyImpliedPerSqft: exit.polyImpliedPerSqft,
       entryGrossDivergenceBps: Math.abs(entry.divergenceBps),
+      stripCapitalRatio,
+      isEarlyExit,
+      polyLegs,
       parclGrossPnlBps,
       basisGrossConvergenceBps,
       parclFeeBps,
       parclSpreadSlipBps: effParclSpreadBps,
       fundingCarryCostBps,
-      polySpreadSlipBps,
-      polyFeeBps,
+      polySpreadSlipBps: effPolySpreadSlipBps,
+      polyFeeBps: effPolyFeeBps,
       parclOnlyNetPnlBps,
       parclOnlyNetPnlUsd: (config.notionalUsd * parclOnlyNetPnlBps) / 10_000,
       crossVenueNetPnlBps,
@@ -1688,9 +1740,11 @@ export function summarizeBacktest(
       avgTotalCostParclOnlyBps: 0,
       avgTotalCostCrossVenueBps: 0,
       avgParclOnlyNetPnlBps: 0,
+      medianParclOnlyNetPnlBps: 0,
       totalParclOnlyNetPnlUsd: 0,
       parclOnlyWinRatePct: 0,
       avgCrossVenueNetPnlBps: 0,
+      medianCrossVenueNetPnlBps: 0,
       totalCrossVenueNetPnlUsd: 0,
       crossVenueWinRatePct: 0,
       maxDrawdownCrossVenueUsd: 0,
@@ -1699,6 +1753,11 @@ export function summarizeBacktest(
 
   const avg = (fn: (t: BacktestTrade) => number) =>
     allTrades.reduce((s, t) => s + fn(t), 0) / n;
+  const median = (vals: number[]) => {
+    const sorted = [...vals].sort((a, b) => a - b);
+    const m = Math.floor(sorted.length / 2);
+    return sorted.length % 2 ? sorted[m] : (sorted[m - 1] + sorted[m]) / 2;
+  };
 
   // Compute equity curve drawdown sorted chronologically by exit date
   const chronological = [...allTrades].sort((a, b) =>
@@ -1736,9 +1795,11 @@ export function summarizeBacktest(
         t.polyFeeBps,
     ),
     avgParclOnlyNetPnlBps: avg((t) => t.parclOnlyNetPnlBps),
+    medianParclOnlyNetPnlBps: median(allTrades.map((t) => t.parclOnlyNetPnlBps)),
     totalParclOnlyNetPnlUsd: allTrades.reduce((s, t) => s + t.parclOnlyNetPnlUsd, 0),
     parclOnlyWinRatePct: (parclWins / n) * 100,
     avgCrossVenueNetPnlBps: avg((t) => t.crossVenueNetPnlBps),
+    medianCrossVenueNetPnlBps: median(allTrades.map((t) => t.crossVenueNetPnlBps)),
     totalCrossVenueNetPnlUsd: allTrades.reduce((s, t) => s + t.crossVenueNetPnlUsd, 0),
     crossVenueWinRatePct: (crossWins / n) * 100,
     maxDrawdownCrossVenueUsd: maxDd,
@@ -2052,10 +2113,10 @@ export function formatBacktestTable(report: BacktestReport): string {
     `  Avg Cost Drag -> Parcl-Only: ${s.avgTotalCostParclOnlyBps.toFixed(1)} bps | Full Cross-Venue (Parcl+Poly): ${s.avgTotalCostCrossVenueBps.toFixed(1)} bps`,
   );
   lines.push(
-    `  Parcl-Only Signal Net PnL:  ${fmtSigned(s.avgParclOnlyNetPnlBps, 1, " bps/trade")} | Total: ${fmtSigned(s.totalParclOnlyNetPnlUsd, 2, " USD")} | Win Rate: ${s.parclOnlyWinRatePct.toFixed(1)}%`,
+    `  Parcl-Only Signal Net PnL:  mean ${fmtSigned(s.avgParclOnlyNetPnlBps, 1, " bps")} | med ${fmtSigned(s.medianParclOnlyNetPnlBps, 1, " bps")} | Total: ${fmtSigned(s.totalParclOnlyNetPnlUsd, 2, " USD")} | Win Rate: ${s.parclOnlyWinRatePct.toFixed(1)}%`,
   );
   lines.push(
-    `  Cross-Venue Arb Net PnL:    ${fmtSigned(s.avgCrossVenueNetPnlBps, 1, " bps/trade")} | Total: ${fmtSigned(s.totalCrossVenueNetPnlUsd, 2, " USD")} | Win Rate: ${s.crossVenueWinRatePct.toFixed(1)}% | Max DD: -$${s.maxDrawdownCrossVenueUsd.toFixed(2)}`,
+    `  Cross-Venue Arb Net PnL:    mean ${fmtSigned(s.avgCrossVenueNetPnlBps, 1, " bps")} | med ${fmtSigned(s.medianCrossVenueNetPnlBps, 1, " bps")} | Total: ${fmtSigned(s.totalCrossVenueNetPnlUsd, 2, " USD")} | Win Rate: ${s.crossVenueWinRatePct.toFixed(1)}% | Max DD: -$${s.maxDrawdownCrossVenueUsd.toFixed(2)}`,
   );
   lines.push("-".repeat(120));
 
@@ -2159,10 +2220,10 @@ export function formatBacktestMarkdown(report: BacktestReport): string {
     `- **Avg Cost Drag:** Parcl-Only ${s.avgTotalCostParclOnlyBps.toFixed(1)} bps | Cross-Venue ${s.avgTotalCostCrossVenueBps.toFixed(1)} bps`,
   );
   lines.push(
-    `- **Parcl-Only Signal Net PnL:** ${fmtSigned(s.avgParclOnlyNetPnlBps, 1, " bps/trade")} (${fmtSigned(s.totalParclOnlyNetPnlUsd, 2, " USD")}, ${s.parclOnlyWinRatePct.toFixed(1)}% win rate)`,
+    `- **Parcl-Only Signal Net PnL:** mean ${fmtSigned(s.avgParclOnlyNetPnlBps, 1, " bps/trade")}, median ${fmtSigned(s.medianParclOnlyNetPnlBps, 1, " bps/trade")} (${fmtSigned(s.totalParclOnlyNetPnlUsd, 2, " USD")}, ${s.parclOnlyWinRatePct.toFixed(1)}% win rate)`,
   );
   lines.push(
-    `- **Cross-Venue Net PnL:** ${fmtSigned(s.avgCrossVenueNetPnlBps, 1, " bps/trade")} (${fmtSigned(s.totalCrossVenueNetPnlUsd, 2, " USD")}, ${s.crossVenueWinRatePct.toFixed(1)}% win rate, max DD -$${s.maxDrawdownCrossVenueUsd.toFixed(2)})`,
+    `- **Cross-Venue Net PnL:** mean ${fmtSigned(s.avgCrossVenueNetPnlBps, 1, " bps/trade")}, median ${fmtSigned(s.medianCrossVenueNetPnlBps, 1, " bps/trade")} (${fmtSigned(s.totalCrossVenueNetPnlUsd, 2, " USD")}, ${s.crossVenueWinRatePct.toFixed(1)}% win rate, max DD -$${s.maxDrawdownCrossVenueUsd.toFixed(2)})`,
   );
   lines.push("");
   lines.push(

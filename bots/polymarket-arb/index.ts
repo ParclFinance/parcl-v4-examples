@@ -8,6 +8,7 @@ import {
 import {
   DISCLAIMER_TEXT,
   analyzeLiveOpportunity,
+  computeDistributionSummary,
   discoverPolymarketHousingEvents,
   fetchParclFeeTiers,
   fetchPolymarketEventDetail,
@@ -41,6 +42,10 @@ interface CliOptions {
   minEdgeBps: number;
   maxEvents: number;
   parclMaker: boolean;
+  polyMaker: boolean;
+  excludeFunding: boolean;
+  minProbSum: number;
+  maxProbSum: number;
   parclFeeOverrideBps: number | null;
   polyFeeOverrideBps: number | null;
   format: OutputFormat;
@@ -58,6 +63,10 @@ function parseArgs(argv: string[]): CliOptions {
   let minEdgeBps = 75;
   let maxEvents = 10;
   let parclMaker = false;
+  let polyMaker = false;
+  let excludeFunding = false;
+  let minProbSum = 0.92;
+  let maxProbSum = 1.12;
   let parclFeeOverrideBps: number | null = null;
   let polyFeeOverrideBps: number | null = null;
   let format: OutputFormat = "table";
@@ -85,6 +94,20 @@ function parseArgs(argv: string[]): CliOptions {
         break;
       case "--parcl-maker":
         parclMaker = true;
+        break;
+      case "--poly-maker":
+        polyMaker = true;
+        break;
+      case "--ex-funding":
+        excludeFunding = true;
+        break;
+      case "--min-prob-sum":
+        minProbSum = Math.max(0.5, parseNumberArg(next, 0.92));
+        i++;
+        break;
+      case "--max-prob-sum":
+        maxProbSum = Math.max(1.0, parseNumberArg(next, 1.12));
+        i++;
         break;
       case "--parcl-fee-bps":
         parclFeeOverrideBps = Math.max(0, parseNumberArg(next, 10));
@@ -115,6 +138,10 @@ function parseArgs(argv: string[]): CliOptions {
     minEdgeBps,
     maxEvents,
     parclMaker,
+    polyMaker,
+    excludeFunding,
+    minProbSum,
+    maxProbSum,
     parclFeeOverrideBps,
     polyFeeOverrideBps,
     format,
@@ -141,6 +168,10 @@ Options:
   --min-edge-bps <N>      Minimum net edge / entry divergence in bps (default: 75)
   --max-events <N>        Max matched Polymarket events to replay in backtest (default: 10)
   --parcl-maker           Assume post-only maker fills on Parcl V4 (maker fee & 0 crossing slip)
+  --poly-maker            Assume 0%-fee resting maker fills on Polymarket (0 fee & 0 crossing slip)
+  --ex-funding            Set funding carry cost to 0 bps in backtest (avoid back-projecting live rates)
+  --min-prob-sum <N>      Minimum raw YES probability sum for valid backtest days (default: 0.92)
+  --max-prob-sum <N>      Maximum raw YES probability sum for valid backtest days (default: 1.12)
   --parcl-fee-bps <N>     Override per-side Parcl V4 fee in bps (default: live /v1/fee-tiers)
   --poly-fee-bps <N>      Override Polymarket fee with flat bps on notional (default: live /fee-rate curve)
   --format <table|md|json> Output format (default: table)
@@ -362,12 +393,16 @@ async function runBacktestMode(opts: CliOptions): Promise<BacktestReport> {
     notionalUsd: opts.notionalUsd,
     minEdgeBps: opts.minEdgeBps,
     parclMaker: opts.parclMaker,
+    polyMaker: opts.polyMaker,
+    excludeFunding: opts.excludeFunding,
     parclFeePerSideBps,
     polyFeeOverrideBps: opts.polyFeeOverrideBps,
     defaultParclSpreadSlipBps: 50,
-    defaultPolySpreadSlipBps: 150,
+    defaultPolySpreadSlipBps: 20,
     defaultPolyBaseFeeBps: 1000,
     maxTailMassPct: 50,
+    minProbSum: opts.minProbSum,
+    maxProbSum: opts.maxProbSum,
   };
 
   const nowSec = Math.floor(Date.now() / 1000);
@@ -388,31 +423,53 @@ async function runBacktestMode(opts: CliOptions): Promise<BacktestReport> {
         ? (longWalk.roundTripSpreadAndSlippageBps + shortWalk.roundTripSpreadAndSlippageBps) / 2
         : config.defaultParclSpreadSlipBps;
 
-    // Estimate Polymarket CLOB spread & fee rate from dominant bracket if active, else fallback
+    // Estimate Polymarket linear-notional implied-price shift (bps of home value per leg) across all brackets
     let polySpreadSlipBps = config.defaultPolySpreadSlipBps;
     let polyBaseFeeBps =
       event.brackets.find((b) => b.takerBaseFee > 0)?.takerBaseFee ?? config.defaultPolyBaseFeeBps;
 
-    const dominant = [...event.brackets].sort(
-      (a, b) => b.outcomeYesPrice - a.outcomeYesPrice,
-    )[0];
-    if (dominant && !event.closed) {
-      const [domBook, domFeeRate] = await Promise.all([
-        fetchPolymarketOrderbook(dominant.yesTokenId),
-        fetchPolymarketFeeRate(dominant.yesTokenId),
-      ]);
-      if (domFeeRate !== null) {
-        polyBaseFeeBps = domFeeRate;
-        observedBaseFeeBps = domFeeRate;
-      }
-      if (domBook) {
-        const exec = walkPolymarketOrderbook(dominant, domBook, opts.notionalUsd, domFeeRate);
-        if (exec.bestBid !== null && exec.bestAsk !== null && exec.midPrice > 0) {
-          const halfSpreadBps =
-            (((exec.bestAsk - exec.bestBid) / 2) / Math.max(exec.midPrice, 0.05)) * 10_000;
-          if (Number.isFinite(halfSpreadBps) && halfSpreadBps > 0) {
-            polySpreadSlipBps = halfSpreadBps;
+    if (!event.closed && event.brackets.length > 0) {
+      const rawProbSumNow = event.brackets.reduce(
+        (s, b) => s + Math.max(0, b.outcomeYesPrice),
+        0,
+      );
+      const bracketExecs = await Promise.all(
+        event.brackets.map(async (b) => {
+          const [book, feeRate] = await Promise.all([
+            fetchPolymarketOrderbook(b.yesTokenId).catch(() => null),
+            fetchPolymarketFeeRate(b.yesTokenId).catch(() => null),
+          ]);
+          if (feeRate !== null) {
+            polyBaseFeeBps = feeRate;
+            observedBaseFeeBps = feeRate;
           }
+          const weight =
+            rawProbSumNow > 0
+              ? Math.max(0, b.outcomeYesPrice) / rawProbSumNow
+              : 1 / event.brackets.length;
+          const bracketNotional = Math.max(10, opts.notionalUsd * weight);
+          return walkPolymarketOrderbook(b, book, bracketNotional, feeRate);
+        }),
+      );
+      const oracleNow = Number(market.oraclePrice) / 1e8;
+      if (oracleNow > 0) {
+        const distNow = computeDistributionSummary({
+          brackets: bracketExecs.map((pe) => ({
+            label: pe.bracket.label,
+            lowUsd: pe.bracket.lowUsd,
+            highUsd: pe.bracket.highUsd,
+            midProb: pe.midPrice,
+            execBidProb: pe.sellWalk.vwapPrice ?? pe.bestBid,
+            execAskProb: pe.buyWalk.vwapPrice ?? pe.bestAsk,
+          })),
+          sqftMultiplier: event.sqftMultiplier,
+          parclOraclePerSqft: oracleNow,
+          parclMarkPerSqft: oracleNow,
+        });
+        const halfShiftBps =
+          (((distNow.impliedBuyPerSqft - distNow.impliedSellPerSqft) / 2) / oracleNow) * 10_000;
+        if (Number.isFinite(halfShiftBps) && halfShiftBps > 0) {
+          polySpreadSlipBps = halfShiftBps;
         }
       }
     }

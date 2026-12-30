@@ -598,20 +598,46 @@ describe("polymarket-arb: historical backtester", () => {
     const t = res.trades[0];
     assert.equal(t.direction, "LONG_PARCL_SHORT_POLY");
     assert.equal(t.holdingDays, 2);
+    assert.equal(t.isEarlyExit, true);
+    assert.equal(t.polyLegs, 2);
+    // Strip capital ratio kappa = (kMax - I_entry) / O_entry = (480 - 462) / 450 = 0.04 (4%)
+    assert.ok(Math.abs(t.stripCapitalRatio - 18 / 450) < 1e-6);
     // Parcl gross: (461 - 450) / 450 * 10_000 = +244.44 bps
     assert.ok(Math.abs(t.parclGrossPnlBps - (11 / 450) * 10_000) < 1e-6);
     // Basis gross: ((461 - 450) - (462 - 462)) / 450 * 10_000 = +244.44 bps
     assert.ok(Math.abs(t.basisGrossConvergenceBps - (11 / 450) * 10_000) < 1e-6);
     // Costs: Parcl fee 20 + Parcl slip 30 + Funding 24 = 74 bps (Parcl-only)
-    // Plus Poly slip 100 + Poly fee 50 = 224 bps (Cross-venue)
+    // Plus Poly linear-scaled fee = kappa(0.04) * 50 bps * 2 legs = 4 bps, Poly linear slip = 100 * 2 legs = 200 bps
+    // Total cross-venue cost = 74 + 200 + 4 = 278 bps
     assert.ok(Math.abs(t.fundingCarryCostBps - 24) < 1e-6);
+    assert.ok(Math.abs(t.polyFeeBps - 4) < 1e-6);
+    assert.ok(Math.abs(t.polySpreadSlipBps - 200) < 1e-6);
     assert.ok(Math.abs(t.parclOnlyNetPnlBps - (t.parclGrossPnlBps - 74)) < 1e-6);
-    assert.ok(Math.abs(t.crossVenueNetPnlBps - (t.basisGrossConvergenceBps - 224)) < 1e-6);
+    assert.ok(Math.abs(t.crossVenueNetPnlBps - (t.basisGrossConvergenceBps - 278)) < 1e-6);
     assert.ok(Math.abs(t.crossVenueNetPnlUsd - (1000 * t.crossVenueNetPnlBps) / 10_000) < 1e-6);
 
     const summary = summarizeBacktest([res], 1000);
     assert.equal(summary.totalTrades, 1);
-    assert.equal(summary.crossVenueWinRatePct, 100);
-    assert.equal(summary.maxDrawdownCrossVenueUsd, 0);
+    assert.equal(summary.crossVenueWinRatePct, 0);
+    assert.ok(summary.maxDrawdownCrossVenueUsd > 0);
+    assert.ok(Math.abs(summary.medianCrossVenueNetPnlBps - t.crossVenueNetPnlBps) < 1e-6);
+
+    // Verify --poly-maker and --ex-funding options zero out Polymarket friction & funding carry
+    const makerRes = simulateEventBacktest({
+      event,
+      oracleHistory,
+      bracketHistories,
+      fundingRateRaw: "50000",
+      parclSpreadSlipBps: 30,
+      polySpreadSlipBps: 100,
+      polyBaseFeeBps: 1000,
+      config: { ...config, polyMaker: true, excludeFunding: true },
+      nowSec: t0 + 5 * 86_400,
+    });
+    assert.equal(makerRes.trades.length, 1);
+    assert.equal(makerRes.trades[0].polyFeeBps, 0);
+    assert.equal(makerRes.trades[0].polySpreadSlipBps, 0);
+    assert.equal(makerRes.trades[0].fundingCarryCostBps, 0);
+    assert.ok(Math.abs(makerRes.trades[0].crossVenueNetPnlBps - (t.basisGrossConvergenceBps - 50)) < 1e-6);
   });
 });
