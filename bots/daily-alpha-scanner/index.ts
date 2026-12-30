@@ -4,15 +4,18 @@ import {
   buildAlphaScanReport,
   formatMarkdownReport,
   formatTerminalReport,
+  formatXPost,
+  postWebhook,
 } from "./scanner.ts";
 
-type OutputFormat = "table" | "md" | "json";
+type OutputFormat = "table" | "md" | "json" | "x";
 
 interface CliOptions {
   env: EnvironmentName;
   format: OutputFormat;
   topPairs: number;
   outPath: string | null;
+  webhookUrl: string | null;
 }
 
 function parseArgs(argv: string[]): CliOptions {
@@ -20,6 +23,7 @@ function parseArgs(argv: string[]): CliOptions {
   let format: OutputFormat = "table";
   let topPairs = 5;
   let outPath: string | null = null;
+  let webhookUrl: string | null = process.env.SCANNER_WEBHOOK_URL?.trim() || null;
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -32,7 +36,7 @@ function parseArgs(argv: string[]): CliOptions {
         env = "devnet";
         break;
       case "--format":
-        if (next === "table" || next === "md" || next === "json") {
+        if (next === "table" || next === "md" || next === "json" || next === "x") {
           format = next;
         }
         i++;
@@ -45,6 +49,10 @@ function parseArgs(argv: string[]): CliOptions {
         outPath = next ?? null;
         i++;
         break;
+      case "--webhook":
+        webhookUrl = next?.trim() || null;
+        i++;
+        break;
       case "--help":
       case "-h":
         printHelp();
@@ -52,7 +60,7 @@ function parseArgs(argv: string[]): CliOptions {
     }
   }
 
-  return { env, format, topPairs, outPath };
+  return { env, format, topPairs, outPath, webhookUrl };
 }
 
 function printHelp(): void {
@@ -68,9 +76,11 @@ Usage:
 Options:
   --devnet            Scan Parcl V4 devnet (default)
   --mainnet           Scan Parcl V4 mainnet
-  --format <fmt>      Output format: table | md | json (default: table)
+  --format <fmt>      Output format: table | md | json | x (default: table)
   --top-pairs <N>     Number of top cross-city pair spreads to show (default: 5)
   --out <path>        Optionally write the formatted report to a file
+  --webhook <url>     Optionally POST the formatted report to a Discord or Slack
+                      webhook (fallback: SCANNER_WEBHOOK_URL env var)
 `);
 }
 
@@ -107,13 +117,20 @@ async function main(): Promise<void> {
       ? JSON.stringify(report, null, 2)
       : opts.format === "md"
         ? formatMarkdownReport(report)
-        : formatTerminalReport(report);
+        : opts.format === "x"
+          ? formatXPost(report)
+          : formatTerminalReport(report);
 
   console.log(output);
 
   if (opts.outPath) {
     fs.writeFileSync(opts.outPath, `${output}\n`, "utf8");
     console.error(`Report written to ${opts.outPath}`);
+  }
+
+  if (opts.webhookUrl) {
+    await postWebhook(opts.webhookUrl, output);
+    console.error("Report posted to webhook.");
   }
 }
 

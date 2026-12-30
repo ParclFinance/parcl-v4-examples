@@ -72,6 +72,16 @@ export function formatEasternTime(unixMs: number): string {
   return fmt.format(new Date(unixMs));
 }
 
+export function formatEasternDate(unixMs: number): string {
+  const fmt = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/New_York",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  });
+  return fmt.format(new Date(unixMs));
+}
+
 /**
  * Compute lookback return in basis points over N daily oracle points.
  */
@@ -378,4 +388,124 @@ export function formatMarkdownReport(report: AlphaScanReport): string {
   }
 
   return lines.join("\n");
+}
+
+/**
+ * Format a concise, developer/quant X (Twitter) post summarizing the daily
+ * 7:50 AM ET Parcl V4 oracle print, top/bottom city movers (14d/30d/90d),
+ * annualized funding carry, and the #1 cross-city pair spread.
+ */
+export function formatXPost(report: AlphaScanReport): string {
+  const parsedMs = Date.parse(report.generatedAtIso);
+  const dateLabel = Number.isFinite(parsedMs)
+    ? formatEasternDate(parsedMs)
+    : report.generatedAtEt;
+  const envTag =
+    report.environment.toLowerCase() === "mainnet"
+      ? ""
+      : ` [${report.environment}]`;
+
+  const lines: string[] = [];
+  lines.push(`Parcl V4 7:50 ET oracle print (${dateLabel})${envTag}`);
+
+  const active = report.rows.filter((r) => r.tradable);
+  const pool = active.length > 0 ? active : report.rows;
+
+  lines.push("");
+  if (pool.length === 0) {
+    lines.push("No active Real Estate markets scanned.");
+  } else {
+    const topCount = Math.min(2, Math.ceil(pool.length / 2));
+    const bottomCount = Math.min(2, pool.length - topCount);
+    const selected = [
+      ...pool.slice(0, topCount),
+      ...(bottomCount > 0 ? pool.slice(pool.length - bottomCount) : []),
+    ];
+
+    lines.push("Movers (14d/30d/90d bps | fund/yr):");
+    for (const r of selected) {
+      const returns = `${fmtBps(r.roc14dBps)}/${fmtBps(r.roc30dBps)}/${fmtBps(r.roc90dBps)}`;
+      lines.push(
+        `${r.name} $${r.oracleUsd.toFixed(2)}: ${returns} | ${fmtPct(r.annualFundingPct)}`,
+      );
+    }
+  }
+
+  const topPair = report.topPairs[0];
+  lines.push("");
+  if (!topPair) {
+    lines.push("#1 pair: none (need >=2 active markets with divergent momentum)");
+  } else {
+    const roc30Part =
+      topPair.roc30dSpreadBps !== null
+        ? ` (30d ${fmtBps(topPair.roc30dSpreadBps)}bp)`
+        : "";
+    const bookPart =
+      topPair.combinedBookSpreadBps !== null
+        ? ` | Book ${topPair.combinedBookSpreadBps.toFixed(0)}bp`
+        : "";
+    lines.push(`#1 pair: ${topPair.label}`);
+    lines.push(
+      `Spread ${fmtBps(topPair.momentumSpreadBps)}bp${roc30Part} | Net carry ${fmtPct(topPair.netFundingCarryAnnualPct)}/yr${bookPart}`,
+    );
+  }
+
+  return lines.join("\n");
+}
+
+const DISCORD_MAX_CONTENT_LEN = 2000;
+
+export function buildWebhookPayload(
+  webhookUrl: string,
+  message: string,
+): { content: string } | { text: string } {
+  const parsed = new URL(webhookUrl);
+  const host = parsed.hostname.toLowerCase();
+  const isSlack =
+    host === "hooks.slack.com" ||
+    host.endsWith(".slack.com") ||
+    host.endsWith(".slack-gov.com") ||
+    parsed.pathname.startsWith("/services/");
+
+  if (isSlack) {
+    return { text: message };
+  }
+
+  const isDiscord =
+    host === "discord.com" ||
+    host === "discordapp.com" ||
+    host.endsWith(".discord.com") ||
+    host.endsWith(".discordapp.com");
+
+  const content =
+    isDiscord && message.length > DISCORD_MAX_CONTENT_LEN
+      ? `${message.slice(0, DISCORD_MAX_CONTENT_LEN - 15)}\n...(truncated)`
+      : message;
+
+  return { content };
+}
+
+export async function postWebhook(
+  webhookUrl: string,
+  message: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<void> {
+  const parsed = new URL(webhookUrl);
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+    throw new Error(`Unsupported webhook URL protocol: ${parsed.protocol}`);
+  }
+
+  const payload = buildWebhookPayload(webhookUrl, message);
+  const res = await fetchImpl(webhookUrl, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => "");
+    throw new Error(
+      `Webhook POST failed (${res.status} ${res.statusText})${errText ? `: ${errText.slice(0, 200)}` : ""}`,
+    );
+  }
 }

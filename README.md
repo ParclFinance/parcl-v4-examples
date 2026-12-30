@@ -18,9 +18,11 @@ parcl-v4-examples/
 ├── bots/
 │   ├── housing-momentum/                # 14d/30d ROC + 20d SMA trend bot (--dry-run, --live, --roundtrip-test, --loop)
 │   ├── passive-market-maker/            # Post-only 2-sided quoter with inventory skew & ModifyOrder hygiene
-│   └── daily-alpha-scanner/             # 7:50 AM ET oracle print & Long/Short city pair-trade scanner
+│   ├── daily-alpha-scanner/             # 7:50 AM ET oracle print & Long/Short city pair-trade scanner
+│   └── polymarket-arb/                  # Polymarket <-> Parcl V4 housing arb scanner & historical backtester
 └── test/
-    └── parcl-v4.test.ts                 # Native `node --test` unit suite covering shared lib & all 3 bots
+    ├── parcl-v4.test.ts                 # Native `node --test` unit suite covering shared lib & core bots
+    └── polymarket-arb.test.ts           # Unit suite for Polymarket <-> Parcl V4 parsers, books, fees & backtester
 ```
 
 ---
@@ -46,6 +48,12 @@ node bots/housing-momentum/index.ts --mainnet --dry-run --notional 250 --max-pos
 # 4. Dry-run the Passive Market Maker on NYC or SOL-PERP
 npm run mm
 node bots/passive-market-maker/index.ts --market SOL-PERP --spread-bps 40 --size-usd 150 --dry-run
+
+# 5. Scan live Polymarket <-> Parcl V4 housing basis & run historical backtest (public mainnet APIs)
+npm run arb
+npm run arb:backtest
+node bots/polymarket-arb/index.ts --mode live --notional 500 --min-edge-bps 75 --format md
+node bots/polymarket-arb/index.ts --mode backtest --max-events 8 --notional 500
 ```
 
 ---
@@ -108,6 +116,12 @@ node bots/passive-market-maker/index.ts --devnet --live --market SOL-PERP --spre
 - **Oracle Print Monitor:** Built around the daily **7:50 AM ET** Parcl Labs housing index print; reports 7d/14d/30d/90d ROC, mark-vs-oracle basis, top-of-book spread, and annualized funding carry across every US city market.
 - **Cross-City Pair Trades:** Ranks market-neutral Long/Short city spreads (e.g., `Long Miami / Short SanFrancisco`) by composite momentum divergence, net annualized funding carry (`shortFunding - longFunding`), and combined book crossing cost.
 - **Outputs:** Aligned terminal table (`--format table`), Markdown brief (`--format md`), or structured JSON (`--format json`, optional `--out <file>`).
+
+### 4. Polymarket ↔ Parcl V4 Housing Arbitrage Research Tool & Backtester (`bots/polymarket-arb`)
+- **Clean-Room Public Data Pipeline:** Queries live public Parcl V4 Mainnet endpoints (`/v1/markets`, `/v1/markets/{id}/orderbook`, `/v1/oracle/{id}/history`, `/v1/fee-tiers`) alongside Polymarket public Gamma, CLOB (`/book`, `/fee-rate`), and Data API v2 (`/v2/prices-history`, chunked in 14-day windows).
+- **Implied Distribution & L2 Depth Walking:** Parses each Polymarket housing event's city, `sqft` multiplier, settlement date, and bracket bounds (`<$X`, `$X - $Y`, `$Z+`, `K`/`M`), reconstructs Polymarket's implied expected settlement $/sqft and `P(settle > oracle)`, and walks real L2 orderbooks on both venues for `--notional` USD.
+- **Full Cost Waterfall & Historical Replay:** Deducts live Parcl V4 taker/maker fees (configurable `--parcl-maker` / `--parcl-fee-bps`), Parcl L2 round-trip spread/slippage, signed Parcl funding carry to settlement, Polymarket CLOB spread/slippage, and Polymarket's dynamic taker fee curve (`shares * (base_fee / 10000) * p * (1 - p)`, overridable via `--poly-fee-bps`). Flags open-tail censoring (`TAIL_CENSORED`) and structural city-vs-metro index mismatches (`INDEX_BASIS_GAP`).
+- **Disclaimer:** Research and backtesting tool only — not financial advice. Real-world execution faces basis risk (tail cutoffs, binary bracket discretization vs. linear perps, city vs. metro index specs), funding-rate variability, and thin orderbook depth.
 
 ---
 

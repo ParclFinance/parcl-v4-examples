@@ -36,8 +36,11 @@ import {
   analyzeCityMarket,
   buildAlphaScanReport,
   buildPairTradeIdeas,
+  buildWebhookPayload,
   formatMarkdownReport,
   formatTerminalReport,
+  formatXPost,
+  postWebhook,
 } from "../bots/daily-alpha-scanner/scanner.ts";
 
 // ---------------------------------------------------------------------------
@@ -676,7 +679,141 @@ describe("bots/daily-alpha-scanner", () => {
 
     const term = formatTerminalReport(report);
     const md = formatMarkdownReport(report);
+    const xPost = formatXPost(report);
     assert.match(term, /Long Miami \/ Short SanFrancisco/);
     assert.match(md, /\| \*\*Long Miami \/ Short SanFrancisco\*\* \|/);
+    assert.match(xPost, /Parcl V4 7:50 ET oracle print \(\d{4}-\d{2}-\d{2}\) \[devnet\]/);
+    assert.match(xPost, /#1 pair: Long Miami \/ Short SanFrancisco/);
+  });
+
+  it("formats concise --format x output with 14d/30d/90d movers, funding carry, and #1 pair", () => {
+    const miami = makeMarket({
+      marketId: 65540,
+      name: "Miami",
+      oraclePrice: "43000000000",
+      bestBid: "42950000000",
+      bestAsk: "43050000000",
+      fundingRate: "2000", // +1.8%/yr
+    });
+    const nyc = makeMarket({
+      marketId: 65541,
+      name: "NewYork",
+      oraclePrice: "52000000000",
+      bestBid: "51950000000",
+      bestAsk: "52050000000",
+      fundingRate: "5000", // +4.4%/yr
+    });
+    const chicago = makeMarket({
+      marketId: 65542,
+      name: "Chicago",
+      oraclePrice: "31000000000",
+      bestBid: "30950000000",
+      bestAsk: "31050000000",
+      fundingRate: "1000", // +0.9%/yr
+    });
+    const denver = makeMarket({
+      marketId: 65543,
+      name: "Denver",
+      oraclePrice: "35000000000",
+      bestBid: "34950000000",
+      bestAsk: "35050000000",
+      fundingRate: "-3000", // -2.6%/yr
+    });
+    const sf = makeMarket({
+      marketId: 65544,
+      name: "SanFrancisco",
+      oraclePrice: "60000000000",
+      bestBid: "59900000000",
+      bestAsk: "60100000000",
+      fundingRate: "12000", // +10.5%/yr
+    });
+    const staleAustin = makeMarket({
+      marketId: 65545,
+      name: "Austin",
+      oracleStatus: "Stale",
+      oraclePrice: "20000000000",
+    });
+
+    const report = buildAlphaScanReport({
+      environment: "mainnet",
+      chainId: "parcl-v4:mainnet:chain-1",
+      blockHeight: 900100,
+      marketsWithHistory: [
+        { market: miami, history: makeHistory(400, 0.35, 95) },
+        { market: nyc, history: makeHistory(500, 0.2, 95) },
+        { market: chicago, history: makeHistory(310, 0.01, 95) },
+        { market: denver, history: makeHistory(370, -0.2, 95) },
+        { market: sf, history: makeHistory(650, -0.5, 95) },
+        { market: staleAustin, history: makeHistory(250, -1.0, 95) },
+      ],
+      nowMs: Date.UTC(2026, 9, 15, 11, 55, 0), // 2026-10-15 07:55 EDT
+    });
+
+    const post = formatXPost(report);
+    // Mainnet omits [devnet] tag and prints ET date
+    assert.match(post, /^Parcl V4 7:50 ET oracle print \(2026-10-15\)\n/);
+    assert.doesNotMatch(post, /\[mainnet\]/);
+    // Top 2 & bottom 2 active cities shown; middle city (Chicago) and stale city (Austin) omitted
+    assert.match(post, /Miami \$430\.00: \+\d+\/\+\d+\/\+\d+ \| \+1\.8%/);
+    assert.match(post, /NewYork \$520\.00: \+\d+\/\+\d+\/\+\d+ \| \+4\.4%/);
+    assert.match(post, /Denver \$350\.00: -\d+\/-\d+\/-\d+ \| -2\.6%/);
+    assert.match(post, /SanFrancisco \$600\.00: -\d+\/-\d+\/-\d+ \| \+10\.5%/);
+    assert.doesNotMatch(post, /Chicago/);
+    assert.doesNotMatch(post, /Austin/);
+    // #1 pair spread, 30d diff, net carry, and book spread
+    assert.match(post, /#1 pair: Long Miami \/ Short SanFrancisco/);
+    assert.match(post, /Spread \+\d+bp \(30d \+\d+bp\) \| Net carry \+8\.8%\/yr \| Book \d+bp/);
+    // Clean developer tone: no emojis or exclamation hype
+    assert.doesNotMatch(post, /[\p{Extended_Pictographic}!]/u);
+    assert.ok(post.length < 500, `expected concise post (<500 chars), got ${post.length}`);
+  });
+
+  it("builds Discord and Slack webhook payloads and POSTs via postWebhook", async () => {
+    const discordPayload = buildWebhookPayload(
+      "https://discord.com/api/webhooks/123456/secret-token",
+      "hello",
+    );
+    assert.deepEqual(discordPayload, { content: "hello" });
+
+    const longMsg = "x".repeat(2500);
+    const truncated = buildWebhookPayload(
+      "https://discord.com/api/webhooks/123456/secret-token",
+      longMsg,
+    ) as { content: string };
+    assert.ok(truncated.content.length <= 2000);
+    assert.match(truncated.content, /\.\.\.\(truncated\)$/);
+
+    const slackPayload = buildWebhookPayload(
+      "https://hooks.slack.com/services/T000/B000/XXXX",
+      "hello slack",
+    );
+    assert.deepEqual(slackPayload, { text: "hello slack" });
+
+    let capturedUrl = "";
+    let capturedInit: RequestInit | undefined;
+    const mockFetch: typeof fetch = async (input, init) => {
+      capturedUrl = String(input);
+      capturedInit = init;
+      return new Response(null, { status: 204 });
+    };
+
+    await postWebhook(
+      "https://hooks.slack.com/services/T000/B000/XXXX",
+      "daily print",
+      mockFetch,
+    );
+    assert.equal(capturedUrl, "https://hooks.slack.com/services/T000/B000/XXXX");
+    assert.equal(capturedInit?.method, "POST");
+    assert.equal(capturedInit?.body, JSON.stringify({ text: "daily print" }));
+
+    await assert.rejects(
+      () =>
+        postWebhook(
+          "https://discord.com/api/webhooks/123/abc",
+          "msg",
+          async () => new Response("bad webhook", { status: 400, statusText: "Bad Request" }),
+        ),
+      /Webhook POST failed \(400 Bad Request\): bad webhook/,
+    );
   });
 });
