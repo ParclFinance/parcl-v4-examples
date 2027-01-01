@@ -8,11 +8,12 @@
     "node": ">=24.0.0"
   },
   "scripts": {
-    "test": "node --test test/parcl-v4.test.ts test/polymarket-arb.test.ts",
+    "test": "node --test test/parcl-v4.test.ts test/polymarket-arb.test.ts test/arena.test.ts",
     "momentum": "node bots/housing-momentum/index.ts --dry-run",
     "mm": "node bots/passive-market-maker/index.ts --dry-run",
     "scan": "node bots/daily-alpha-scanner/index.ts",
     "arb": "node bots/polymarket-arb/index.ts --mode live",
-    "arb:backtest": "node bots/polymarket-arb/index.ts --mode backtest"
+    "arb:backtest": "node bots/polymarket-arb/index.ts --mode backtest",
+    "arena:dry-run": "node arena/runner.ts --dry-run --mock-llms"
   }
 }

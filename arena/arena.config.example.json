@@ -1,0 +1,75 @@
+{
+  "env": "mainnet",
+  "arenaTitle": "Parcl V4 AI Housing Arena",
+  "risk": {
+    "maxGrossLeverage": 3.0,
+    "maxMarketNotionalPct": 0.75,
+    "maxMarketNotionalUsd": 750,
+    "maxSpreadBps": 150,
+    "minTradeUsd": 25,
+    "maxSlippageBps": 75,
+    "postOnly": false
+  },
+  "competitors": [
+    {
+      "id": "claude",
+      "name": "Claude",
+      "kind": "claude",
+      "model": "claude-sonnet-4-5",
+      "color": "#e8b96b",
+      "tagline": "Anthropic Claude Sonnet",
+      "accountId": null,
+      "agentPrivateKeyEnv": "ARENA_CLAUDE_AGENT_KEY_HEX",
+      "apiKeyEnv": "ANTHROPIC_API_KEY",
+      "startingEquityUsd": 500
+    },
+    {
+      "id": "gpt",
+      "name": "GPT",
+      "kind": "gpt",
+      "model": "gpt-4.1",
+      "color": "#32d4a0",
+      "tagline": "OpenAI GPT",
+      "accountId": null,
+      "agentPrivateKeyEnv": "ARENA_GPT_AGENT_KEY_HEX",
+      "apiKeyEnv": "OPENAI_API_KEY",
+      "startingEquityUsd": 500
+    },
+    {
+      "id": "gemini",
+      "name": "Gemini",
+      "kind": "gemini",
+      "model": "gemini-2.5-pro",
+      "color": "#7d8dff",
+      "tagline": "Google Gemini Pro",
+      "accountId": null,
+      "agentPrivateKeyEnv": "ARENA_GEMINI_AGENT_KEY_HEX",
+      "apiKeyEnv": "GEMINI_API_KEY",
+      "startingEquityUsd": 500
+    },
+    {
+      "id": "grok",
+      "name": "Grok",
+      "kind": "grok",
+      "model": "grok-3",
+      "color": "#ff6682",
+      "tagline": "xAI Grok",
+      "accountId": null,
+      "agentPrivateKeyEnv": "ARENA_GROK_AGENT_KEY_HEX",
+      "apiKeyEnv": "XAI_API_KEY",
+      "startingEquityUsd": 500
+    },
+    {
+      "id": "rulebot",
+      "name": "RuleBot",
+      "kind": "rulebot",
+      "model": "rulebot-v1",
+      "color": "#99a5b6",
+      "tagline": "Deterministic Quant Control",
+      "accountId": null,
+      "agentPrivateKeyEnv": "ARENA_RULEBOT_AGENT_KEY_HEX",
+      "apiKeyEnv": null,
+      "startingEquityUsd": 500
+    }
+  ]
+}

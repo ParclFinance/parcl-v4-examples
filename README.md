@@ -18,6 +18,10 @@ parcl-v4-examples/
 ├── research/
 │   ├── polymarket-parcl-v4-basis.md     # Q4 2026 empirical Polymarket <-> Parcl V4 housing basis study + charts
 │   └── charts/                          # High-DPI PNG charts (convergence, execution regimes, 8-city edge map)
+├── arena/
+│   ├── runner.ts                        # AI Housing Arena: 4 frontier LLMs vs RuleBot across all 8 U.S. housing perps
+│   ├── web/                             # Standalone static Parcl V4 terminal leaderboard (index.html + arena-state.json)
+│   └── README.md                        # Arena setup, risk limits & live scheduling instructions
 ├── bots/
 │   ├── housing-momentum/                # 14d/30d ROC + 20d SMA trend bot (--dry-run, --live, --roundtrip-test, --loop)
 │   ├── passive-market-maker/            # Post-only 2-sided quoter with inventory skew & ModifyOrder hygiene
@@ -25,7 +29,8 @@ parcl-v4-examples/
 │   └── polymarket-arb/                  # Polymarket <-> Parcl V4 housing arb scanner & historical backtester
 └── test/
     ├── parcl-v4.test.ts                 # Native `node --test` unit suite covering shared lib & core bots
-    └── polymarket-arb.test.ts           # Unit suite for Polymarket <-> Parcl V4 parsers, books, fees & backtester
+    ├── polymarket-arb.test.ts           # Unit suite for Polymarket <-> Parcl V4 parsers, books, fees & backtester
+    └── arena.test.ts                    # Unit suite for AI Housing Arena risk gate, RuleBot & JSON decision parser
 ```
 
 ---
@@ -57,6 +62,10 @@ npm run arb
 npm run arb:backtest
 node bots/polymarket-arb/index.ts --mode live --notional 500 --min-edge-bps 75 --format md
 node bots/polymarket-arb/index.ts --mode backtest --max-events 8 --notional 500
+
+# 6. Dry-run the AI Housing Arena (4 LLMs vs RuleBot across all 8 U.S. housing markets)
+npm run arena:dry-run
+npx serve arena/web
 ```
 
 ---
@@ -125,6 +134,9 @@ node bots/passive-market-maker/index.ts --devnet --live --market SOL-PERP --spre
 - **Implied Distribution & L2 Depth Walking:** Parses each Polymarket housing event's city, `sqft` multiplier, settlement date, and bracket bounds (`<$X`, `$X - $Y`, `$Z+`, `K`/`M`), reconstructs Polymarket's implied expected settlement $/sqft and `P(settle > oracle)`, and walks real L2 orderbooks on both venues for `--notional` USD.
 - **Full Cost Waterfall & Historical Replay:** Deducts live Parcl V4 taker/maker fees (configurable `--parcl-maker` / `--parcl-fee-bps`), Parcl L2 round-trip spread/slippage, signed Parcl funding carry to settlement, Polymarket CLOB spread/slippage, and Polymarket's dynamic taker fee curve (`shares * (base_fee / 10000) * p * (1 - p)`, overridable via `--poly-fee-bps`). Flags open-tail censoring (`TAIL_CENSORED`) and structural city-vs-metro index mismatches (`INDEX_BASIS_GAP`).
 - **Disclaimer:** Research and backtesting tool only — not financial advice. Real-world execution faces basis risk (tail cutoffs, binary bracket discretization vs. linear perps, city vs. metro index specs), funding-rate variability, and thin orderbook depth.
+
+### 5. AI Housing Arena (`arena`)
+Autonomous benchmark comparing Claude, GPT, Gemini, and Grok against a deterministic quant control (`RuleBot`) across all 8 U.S. housing perpetuals (`USA`, `NYC`, `Chicago`, `LosAngeles`, `Miami`, `Austin`, `WashingtonDC`, `SanFrancisco`). Each tick builds an identical public data packet (Parcl V4 prices, L2 depth, 7d/30d realized funding, 7d-90d index momentum, active Polymarket housing overlays, and FRED 30Y mortgage rates), runs every model through a hard pre-trade risk gate, and writes `arena/web/data/arena-state.json` for the standalone static leaderboard in [`arena/web/index.html`](./arena/web/index.html). See [`arena/README.md`](./arena/README.md) for live devnet/mainnet setup.
 
 ---
 

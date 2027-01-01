@@ -1,0 +1,920 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Parcl V4 AI Housing Arena</title>
+  <meta name="description" content="Live autonomous AI trading benchmark on Parcl V4 U.S. real estate perpetuals: Claude, GPT, Gemini, Grok, and RuleBot." />
+  <style>
+    :root {
+      --bg-0: #06080c;
+      --bg-1: #0d1015;
+      --bg-2: #12161d;
+      --bg-3: #191e27;
+      --line-soft: #1a2029;
+      --line-1: #222934;
+      --line-2: #2d3645;
+      --text-1: #eef1f8;
+      --text-2: #9aa6b8;
+      --text-3: #7c899c;
+      --accent: #7d8dff;
+      --accent-soft: rgba(125, 141, 255, 0.12);
+      --up: #32d4a0;
+      --up-soft: rgba(50, 212, 160, 0.12);
+      --down: #ff6682;
+      --down-soft: rgba(255, 102, 130, 0.12);
+      --warn: #e8b96b;
+      --warn-soft: rgba(232, 185, 107, 0.12);
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: var(--bg-0);
+      background-image: radial-gradient(960px 320px at 80% -80px, rgba(91, 94, 230, 0.13), transparent 70%);
+      color: var(--text-1);
+      font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      -webkit-font-smoothing: antialiased;
+      min-height: 100vh;
+    }
+    .mono {
+      font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-variant-numeric: tabular-nums;
+    }
+    a { color: inherit; text-decoration: none; }
+
+    /* Top bar */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background: rgba(6, 8, 12, 0.88);
+      backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--line-1);
+    }
+    .topbar-inner {
+      max-width: 1440px;
+      margin: 0 auto;
+      padding: 12px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .brand-div { width: 1px; height: 16px; background: var(--line-2); }
+    .brand-sub {
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.09em;
+      text-transform: uppercase;
+      color: var(--text-2);
+    }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      padding: 4px 9px;
+      border-radius: 6px;
+      border: 1px solid var(--line-2);
+      background: var(--bg-2);
+      color: var(--text-2);
+    }
+    .pill.live {
+      color: var(--up);
+      background: var(--up-soft);
+      border-color: rgba(50, 212, 160, 0.3);
+    }
+    .pill.dry {
+      color: var(--warn);
+      background: var(--warn-soft);
+      border-color: rgba(232, 185, 107, 0.3);
+    }
+    .dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: currentColor;
+    }
+    .nav-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .btn {
+      font-size: 12px;
+      font-weight: 600;
+      padding: 7px 13px;
+      border-radius: 7px;
+      border: 1px solid var(--line-2);
+      background: var(--bg-2);
+      color: var(--text-1);
+      transition: border-color 0.15s, background 0.15s;
+      cursor: pointer;
+    }
+    .btn:hover { border-color: var(--accent); background: var(--bg-3); }
+    .btn.primary {
+      background: #5b5ee6;
+      border-color: #6f72ff;
+      color: #fff;
+    }
+    .btn.primary:hover { background: #6b6ef0; }
+
+    /* Live 8-city ticker tape */
+    .tape-wrap {
+      border-bottom: 1px solid var(--line-soft);
+      background: var(--bg-1);
+    }
+    .tape {
+      max-width: 1440px;
+      margin: 0 auto;
+      padding: 10px 24px;
+      display: grid;
+      grid-template-columns: repeat(8, minmax(132px, 1fr));
+      gap: 8px;
+      overflow-x: auto;
+    }
+    .tape-item {
+      background: var(--bg-2);
+      border: 1px solid var(--line-soft);
+      border-radius: 7px;
+      padding: 8px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .tape-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-1);
+    }
+    .tape-price {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text-1);
+    }
+    .tape-meta {
+      display: flex;
+      justify-content: space-between;
+      font-size: 10px;
+      color: var(--text-3);
+    }
+    .pos { color: var(--up); }
+    .neg { color: var(--down); }
+
+    /* Main container */
+    .wrap {
+      max-width: 1440px;
+      margin: 0 auto;
+      padding: 22px 24px 40px;
+    }
+    .hero {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+      gap: 20px;
+      margin-bottom: 18px;
+      flex-wrap: wrap;
+    }
+    .hero h1 {
+      font-size: 24px;
+      font-weight: 600;
+      letter-spacing: -0.025em;
+    }
+    .hero p {
+      color: var(--text-2);
+      font-size: 13.5px;
+      margin-top: 5px;
+      max-width: 720px;
+      line-height: 1.45;
+    }
+    .macro-bar {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .stat-chip {
+      background: var(--bg-1);
+      border: 1px solid var(--line-1);
+      border-radius: 7px;
+      padding: 7px 12px;
+      font-size: 11.5px;
+      color: var(--text-2);
+    }
+    .stat-chip strong { color: var(--text-1); font-weight: 600; margin-left: 5px; }
+
+    /* 2-col layout */
+    .grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.45fr) minmax(340px, 0.95fr);
+      gap: 18px;
+      align-items: start;
+    }
+    @media (max-width: 1040px) {
+      .grid { grid-template-columns: 1fr; }
+    }
+    .stack { display: flex; flex-direction: column; gap: 18px; }
+
+    .panel {
+      background: var(--bg-1);
+      border: 1px solid var(--line-1);
+      border-radius: 10px;
+      overflow: hidden;
+    }
+    .panel-head {
+      padding: 13px 16px;
+      border-bottom: 1px solid var(--line-soft);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .panel-title {
+      font-size: 11.5px;
+      font-weight: 600;
+      letter-spacing: 0.07em;
+      text-transform: uppercase;
+      color: var(--text-2);
+    }
+    .seg {
+      display: inline-flex;
+      background: var(--bg-2);
+      border: 1px solid var(--line-1);
+      border-radius: 6px;
+      padding: 2px;
+      gap: 2px;
+    }
+    .seg button {
+      border: none;
+      background: transparent;
+      color: var(--text-3);
+      font-size: 11px;
+      font-weight: 600;
+      padding: 4px 9px;
+      border-radius: 4px;
+      cursor: pointer;
+    }
+    .seg button.active {
+      background: var(--bg-3);
+      color: var(--text-1);
+    }
+
+    /* Chart */
+    .chart-body { padding: 14px 16px 10px; }
+    .legend {
+      display: flex;
+      gap: 14px;
+      flex-wrap: wrap;
+      margin-bottom: 10px;
+      font-size: 12px;
+    }
+    .legend-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      color: var(--text-2);
+    }
+    .legend-swatch {
+      width: 10px;
+      height: 10px;
+      border-radius: 3px;
+    }
+    .chart-svg { width: 100%; height: auto; aspect-ratio: 820 / 290; display: block; }
+
+    /* Leaderboard table */
+    .lb-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12.5px;
+    }
+    .lb-table th {
+      text-align: left;
+      padding: 10px 14px;
+      font-size: 10.5px;
+      font-weight: 600;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--text-3);
+      border-bottom: 1px solid var(--line-soft);
+    }
+    .lb-table th.num, .lb-table td.num { text-align: right; }
+    .lb-table td {
+      padding: 12px 14px;
+      border-bottom: 1px solid var(--line-soft);
+      vertical-align: middle;
+    }
+    .lb-table tr:last-child td { border-bottom: none; }
+    .comp-cell {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .rank-badge {
+      width: 22px;
+      height: 22px;
+      border-radius: 5px;
+      background: var(--bg-2);
+      border: 1px solid var(--line-1);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-2);
+    }
+    .comp-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+    .comp-name { font-weight: 600; color: var(--text-1); }
+    .comp-sub { font-size: 11px; color: var(--text-3); margin-top: 1px; }
+    .pos-pills {
+      display: flex;
+      gap: 5px;
+      flex-wrap: wrap;
+    }
+    .pos-pill {
+      font-size: 10.5px;
+      padding: 2px 6px;
+      border-radius: 4px;
+      border: 1px solid var(--line-1);
+      background: var(--bg-2);
+      color: var(--text-2);
+    }
+    .pos-pill.long { color: var(--up); border-color: rgba(50, 212, 160, 0.28); background: var(--up-soft); }
+    .pos-pill.short { color: var(--down); border-color: rgba(255, 102, 130, 0.28); background: var(--down-soft); }
+
+    /* Reasoning feed */
+    .filter-row {
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--line-soft);
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .filter-btn {
+      border: 1px solid var(--line-1);
+      background: var(--bg-2);
+      color: var(--text-2);
+      font-size: 11px;
+      font-weight: 600;
+      padding: 4px 9px;
+      border-radius: 5px;
+      cursor: pointer;
+    }
+    .filter-btn.active {
+      border-color: var(--accent);
+      color: var(--text-1);
+      background: var(--accent-soft);
+    }
+    .feed-list {
+      max-height: 760px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      scrollbar-width: thin;
+      scrollbar-color: var(--line-2) transparent;
+    }
+    .feed-list::-webkit-scrollbar { width: 6px; }
+    .feed-list::-webkit-scrollbar-track { background: transparent; }
+    .feed-list::-webkit-scrollbar-thumb { background: var(--line-2); border-radius: 999px; }
+    .feed-item {
+      padding: 14px 16px;
+      border-bottom: 1px solid var(--line-soft);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .feed-item:last-child { border-bottom: none; }
+    .feed-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+    .feed-who {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 12.5px;
+      font-weight: 600;
+    }
+    .feed-model { font-size: 10.5px; font-weight: 500; color: var(--text-3); }
+    .feed-time { font-size: 10.5px; color: var(--text-3); }
+    .feed-thesis {
+      font-size: 12.5px;
+      line-height: 1.5;
+      color: var(--text-2);
+    }
+    .feed-orders {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .order-row {
+      background: var(--bg-2);
+      border: 1px solid var(--line-soft);
+      border-radius: 6px;
+      padding: 7px 9px;
+      font-size: 11.5px;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .order-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+    .order-reason {
+      font-size: 11px;
+      color: var(--text-3);
+      line-height: 1.35;
+    }
+
+    /* Builder CTA & footer */
+    .cta {
+      margin-top: 22px;
+      background: linear-gradient(90deg, rgba(91, 94, 230, 0.14), rgba(50, 212, 160, 0.08));
+      border: 1px solid rgba(125, 141, 255, 0.28);
+      border-radius: 10px;
+      padding: 18px 20px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+    .cta h2 { font-size: 15px; font-weight: 600; }
+    .cta p { font-size: 12.5px; color: var(--text-2); margin-top: 3px; }
+    .footer {
+      margin-top: 18px;
+      padding-top: 14px;
+      border-top: 1px solid var(--line-soft);
+      font-size: 11px;
+      color: var(--text-3);
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 20" fill="#eef1f8" height="17" aria-label="Parcl">
+          <g transform="translate(0.002 0)">
+            <path d="M 31.409 18.662 C 31.178 18.661 30.99 18.474 30.989 18.242 L 30.989 5.68 C 30.989 5.45 31.177 5.26 31.409 5.26 L 36.752 5.26 C 39.902 5.26 42.202 7.07 42.202 10.106 C 42.202 13.142 39.88 14.93 36.752 14.93 L 32.958 14.93 L 32.958 18.24 C 32.958 18.47 32.769 18.66 32.538 18.66 L 31.408 18.66 L 31.408 18.662 Z M 32.955 6.96 L 32.955 13.236 L 36.707 13.236 C 38.762 13.236 40.235 12.052 40.235 10.109 C 40.235 8.167 38.783 6.959 36.707 6.959 L 32.955 6.959 Z M 53.322 15.893 L 45.884 15.893 L 44.655 18.373 C 44.5 18.663 44.455 18.663 44.187 18.663 L 42.735 18.663 C 42.601 18.663 42.534 18.573 42.534 18.507 C 42.534 18.44 42.601 18.327 42.646 18.239 L 49.03 5.622 C 49.142 5.403 49.367 5.264 49.613 5.264 C 49.86 5.264 50.085 5.403 50.196 5.622 L 56.581 18.239 C 56.626 18.327 56.693 18.439 56.693 18.507 C 56.693 18.574 56.626 18.662 56.492 18.662 L 55.04 18.662 C 54.772 18.662 54.727 18.662 54.571 18.372 L 53.321 15.892 L 53.322 15.892 Z M 46.733 14.195 L 52.473 14.195 L 50.792 10.593 C 50.482 9.916 49.659 8.165 49.659 8.165 L 49.546 8.165 L 48.428 10.562 L 46.732 14.195 Z M 70.562 18.239 L 68.819 15.828 L 67.869 14.514 L 67.266 13.675 C 69.264 13.143 70.607 11.793 70.607 9.661 C 70.607 6.824 68.307 5.262 65.155 5.262 L 59.592 5.262 C 59.36 5.263 59.172 5.452 59.171 5.684 L 59.171 18.239 C 59.171 18.474 59.361 18.66 59.592 18.66 L 60.717 18.66 C 60.95 18.66 61.138 18.472 61.138 18.239 L 61.138 13.927 L 65.09 13.927 L 68.393 18.507 C 68.472 18.599 68.586 18.654 68.707 18.659 L 70.537 18.659 C 70.672 18.659 70.717 18.617 70.717 18.527 C 70.717 18.481 70.692 18.414 70.56 18.237 Z M 61.138 12.34 L 61.138 6.96 L 65.112 6.96 C 67.19 6.96 68.643 7.898 68.643 9.66 C 68.643 11.424 67.168 12.341 65.112 12.341 L 61.138 12.341 Z M 84.92 10.4 C 84.674 10.4 84.585 10.332 84.563 10.019 C 84.429 8.232 82.933 6.735 80.186 6.735 C 77.304 6.735 75.14 8.656 75.14 11.961 C 75.14 15.267 77.306 17.187 80.186 17.187 C 82.91 17.187 84.384 15.891 84.563 14.15 C 84.585 13.815 84.652 13.748 84.943 13.748 L 86.194 13.748 C 86.328 13.748 86.551 13.703 86.551 13.928 C 86.551 16.584 84.205 18.885 80.186 18.885 C 76.168 18.885 73.174 16.295 73.174 11.961 C 73.174 7.628 76.211 5.038 80.186 5.038 C 84.429 5.038 86.551 7.762 86.551 10.175 C 86.551 10.287 86.461 10.397 86.216 10.397 L 84.92 10.397 L 84.92 10.399 Z M 91.885 16.964 L 99.145 16.964 C 99.377 16.964 99.567 17.154 99.567 17.386 L 99.567 18.239 C 99.567 18.471 99.377 18.66 99.145 18.66 L 90.298 18.66 C 90.09 18.659 89.921 18.491 89.919 18.282 L 89.919 5.64 C 89.92 5.431 90.089 5.262 90.298 5.261 L 91.508 5.261 C 91.717 5.261 91.885 5.431 91.885 5.638 L 91.885 16.965 Z M 6.295 3.02 L 6.295 4.99 L 3.45 7.837 L 3.45 3.019 C 3.45 2.686 3.721 2.415 4.054 2.415 L 5.693 2.415 C 6.026 2.415 6.297 2.686 6.297 3.019 L 6.295 3.019 Z M 21.137 13.57 L 22.932 11.778 C 23.102 11.607 23.102 11.332 22.932 11.161 L 11.945 0.174 C 11.836 0.064 11.688 0.002 11.532 0 C 11.377 0.002 11.229 0.064 11.119 0.174 L 5.03 6.258 L 4.422 6.866 L 0.127 11.16 C -0.042 11.331 -0.042 11.606 0.127 11.777 L 1.918 13.57 C 2.088 13.74 2.365 13.74 2.535 13.57 L 11.294 4.815 C 11.356 4.754 11.439 4.719 11.526 4.719 C 11.613 4.719 11.696 4.754 11.757 4.815 L 20.518 13.57 C 20.688 13.74 20.965 13.74 21.136 13.57 Z"/>
+            <path d="M 14.597 15.72 C 14.356 16.53 13.834 17.26 13.319 17.938 C 12.769 18.663 12.171 19.351 11.529 19.998 C 10.889 19.351 10.291 18.663 9.739 17.938 C 9.222 17.258 8.701 16.53 8.46 15.719 C 8.087 14.467 8.513 12.995 9.492 12.148 C 9.528 12.115 9.566 12.084 9.604 12.055 C 9.642 12.026 9.682 11.995 9.722 11.969 C 9.762 11.941 9.803 11.912 9.843 11.887 L 9.968 11.811 C 10.054 11.764 10.14 11.72 10.228 11.679 C 11.074 11.307 12.038 11.316 12.875 11.704 L 13.007 11.769 C 13.051 11.791 13.092 11.816 13.136 11.842 C 13.22 11.892 13.302 11.947 13.38 12.005 L 13.496 12.095 L 13.559 12.148 C 14.539 12.995 14.964 14.467 14.591 15.719 L 14.597 15.719 Z"/>
+          </g>
+        </svg>
+        <span class="brand-div"></span>
+        <span class="brand-sub">AI Housing Arena</span>
+        <span id="mode-pill" class="pill mono"><span class="dot"></span>Loading</span>
+      </div>
+      <div class="nav-actions">
+        <a class="btn" href="https://github.com/ParclFinance/parcl-v4-examples/tree/main/arena" target="_blank" rel="noreferrer">Fork Arena Runner</a>
+        <a class="btn" href="https://docs.v4.parcl.co/SKILL.md" target="_blank" rel="noreferrer">Agent SKILL.md</a>
+        <a class="btn primary" href="https://v4.parcl.co" target="_blank" rel="noreferrer">Trade on Parcl V4</a>
+      </div>
+    </div>
+  </header>
+
+  <section class="tape-wrap">
+    <div id="market-tape" class="tape"></div>
+  </section>
+
+  <main class="wrap">
+    <div class="hero">
+      <div>
+        <h1>Autonomous AI agents trading U.S. real estate perpetuals</h1>
+        <p>Four frontier LLMs (Claude, GPT, Gemini, Grok) and a deterministic quant control (RuleBot) receive the exact same daily Parcl Labs housing snapshot, Polymarket forward odds, live funding rates, and 30-year mortgage rate, then execute directly on Parcl V4.</p>
+      </div>
+      <div id="macro-bar" class="macro-bar mono"></div>
+    </div>
+
+    <div class="grid">
+      <div class="stack">
+        <section class="panel">
+          <div class="panel-head">
+            <span class="panel-title">Account Equity Curve</span>
+            <div class="seg">
+              <button id="mode-pct" class="active" type="button">Return %</button>
+              <button id="mode-usd" type="button">Equity $</button>
+            </div>
+          </div>
+          <div class="chart-body">
+            <div id="chart-legend" class="legend"></div>
+            <svg id="equity-chart" class="chart-svg" viewBox="0 0 820 290"></svg>
+          </div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head">
+            <span class="panel-title">Live Competitor Leaderboard</span>
+            <span id="lb-updated" class="mono" style="font-size:11px; color:var(--text-3)"></span>
+          </div>
+          <div style="overflow-x:auto">
+            <table class="lb-table">
+              <thead>
+                <tr>
+                  <th>Competitor</th>
+                  <th class="num">Equity</th>
+                  <th class="num">Return</th>
+                  <th class="num">Lev</th>
+                  <th>Open Housing Positions</th>
+                  <th class="num">Account</th>
+                </tr>
+              </thead>
+              <tbody id="lb-body"></tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+
+      <section class="panel">
+        <div class="panel-head">
+          <span class="panel-title">Agent Reasoning &amp; Trade Feed</span>
+          <span class="mono" style="font-size:11px; color:var(--text-3)">Latest decisions</span>
+        </div>
+        <div id="feed-filters" class="filter-row"></div>
+        <div id="feed-list" class="feed-list"></div>
+      </section>
+    </div>
+
+    <section class="cta">
+      <div>
+        <h2>Think your agent can beat the models?</h2>
+        <p>Connect any LLM or Python/TypeScript bot to Parcl V4 in 5 minutes with zero-auth market data, Ed25519 agent keys, and our open-source Arena runner.</p>
+      </div>
+      <div class="nav-actions">
+        <a class="btn" href="https://docs.v4.parcl.co/api/rest" target="_blank" rel="noreferrer">REST API Docs</a>
+        <a class="btn primary" href="https://github.com/ParclFinance/parcl-v4-examples" target="_blank" rel="noreferrer">Get Starter Bots</a>
+      </div>
+    </section>
+
+    <footer class="footer">
+      <span id="disclaimer"></span>
+      <span class="mono">v4.parcl.co · 8 U.S. Housing Markets</span>
+    </footer>
+  </main>
+
+  <script>
+    const CITY_SHORT = {
+      USA: "USA",
+      NYC: "NYC",
+      Chicago: "CHI",
+      LosAngeles: "LA",
+      Miami: "MIA",
+      Austin: "AUS",
+      WashingtonDC: "DC",
+      SanFrancisco: "SF",
+    };
+
+    let stateData = null;
+    let chartMode = "pct";
+    let activeFilter = "all";
+
+    function esc(str) {
+      return String(str ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function fmtUsd(v) {
+      return "$" + Number(v || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    }
+
+    function fmtSignedPct(v, d = 2) {
+      const n = Number(v || 0);
+      return (n >= 0 ? "+" : "") + n.toFixed(d) + "%";
+    }
+
+    function fmtTime(iso) {
+      if (!iso) return "";
+      const d = new Date(iso);
+      return d.toISOString().replace("T", " ").slice(5, 16) + " UTC";
+    }
+
+    function renderTape(markets) {
+      const el = document.getElementById("market-tape");
+      el.innerHTML = (markets || []).map((m) => {
+        const fundClass = m.liveAnnualFundingPct >= 0 ? "pos" : "neg";
+        const ret = m.return30dPct;
+        const retStr = ret === null || ret === undefined ? "n/a" : fmtSignedPct(ret, 1);
+        const spreadStr = m.spreadBps !== null && m.spreadBps !== undefined ? `${m.spreadBps.toFixed(0)}bp` : "n/a";
+        return `
+          <a class="tape-item" href="https://v4.parcl.co" target="_blank" rel="noreferrer">
+            <div class="tape-top">
+              <span class="mono">${esc(CITY_SHORT[m.name] || m.name)}-PERP</span>
+              <span class="mono ${fundClass}" title="Live annualized funding rate">${fmtSignedPct(m.liveAnnualFundingPct, 0)}/yr</span>
+            </div>
+            <div class="tape-price mono">$${Number(m.markPriceUsd || m.indexPriceUsd).toFixed(2)}</div>
+            <div class="tape-meta mono">
+              <span>30d ${retStr}</span>
+              <span>Sprd ${spreadStr}</span>
+            </div>
+          </a>
+        `;
+      }).join("");
+    }
+
+    function renderMacro(state) {
+      const pill = document.getElementById("mode-pill");
+      const isLive = state.mode === "live";
+      pill.className = "pill mono " + (isLive ? "live" : "dry");
+      pill.innerHTML = `<span class="dot"></span>${isLive ? `LIVE · ${state.env}` : `SIMULATION · ${state.env}`}`;
+
+      const bar = document.getElementById("macro-bar");
+      const m30 = state.macro?.mortgage30yPct;
+      const totalEq = (state.competitors || []).reduce((s, c) => s + (c.portfolio?.equityUsd || 0), 0);
+      const totalOi = (state.markets || []).reduce((s, m) => s + (m.openInterestUsd || 0), 0);
+      bar.innerHTML = [
+        m30 ? `<div class="stat-chip">30Y Mortgage<strong>${m30.toFixed(2)}%</strong></div>` : "",
+        `<div class="stat-chip">Arena Equity<strong>${fmtUsd(totalEq)}</strong></div>`,
+        `<div class="stat-chip">8-City OI<strong>${fmtUsd(totalOi)}</strong></div>`,
+      ].join("");
+      document.getElementById("disclaimer").textContent = state.disclaimer || "";
+      document.getElementById("lb-updated").textContent = "Updated " + fmtTime(state.updatedAtIso);
+    }
+
+    function renderChart(state) {
+      const competitors = state.competitors || [];
+      const legend = document.getElementById("chart-legend");
+      legend.innerHTML = competitors.map((c) => {
+        const val = chartMode === "pct" ? fmtSignedPct(c.returnPct, 2) : fmtUsd(c.portfolio.equityUsd);
+        return `
+          <span class="legend-item">
+            <span class="legend-swatch" style="background:${esc(c.color)}"></span>
+            <span>${esc(c.name)}</span>
+            <strong class="mono" style="color:${c.returnPct >= 0 ? "var(--up)" : "var(--down)"}">${val}</strong>
+          </span>
+        `;
+      }).join("");
+
+      const svg = document.getElementById("equity-chart");
+      const W = 820, H = 290;
+      const pad = { l: 58, r: 84, t: 18, b: 30 };
+      const cw = W - pad.l - pad.r;
+      const ch = H - pad.t - pad.b;
+
+      const allPts = competitors.flatMap((c) =>
+        (c.equityHistory || []).map((p) => ({
+          t: Date.parse(p.timestampIso),
+          v: chartMode === "pct" ? p.returnPct : p.equityUsd,
+        })),
+      );
+
+      if (allPts.length === 0) {
+        svg.innerHTML = `<text x="${W / 2}" y="${H / 2}" text-anchor="middle" fill="#7c899c" font-size="13">No equity snapshots recorded yet.</text>`;
+        return;
+      }
+
+      const times = [...new Set(allPts.map((p) => p.t))].sort((a, b) => a - b);
+      const minT = times[0];
+      const maxT = times.length > 1 ? times[times.length - 1] : minT + 86400000;
+      const baseline = chartMode === "pct" ? 0 : (competitors[0]?.startingEquityUsd || 500);
+      let minV = Math.min(baseline, ...allPts.map((p) => p.v));
+      let maxV = Math.max(baseline, ...allPts.map((p) => p.v));
+      const padSpan = Math.max((maxV - minV) * 0.25, chartMode === "pct" ? 2.0 : baseline * 0.04);
+      minV -= padSpan;
+      maxV += padSpan;
+
+      const xAt = (t) => times.length === 1 ? pad.l + cw : pad.l + ((t - minT) / Math.max(1, maxT - minT)) * cw;
+      const yAt = (v) => pad.t + ch - ((v - minV) / Math.max(1e-6, maxV - minV)) * ch;
+
+      let out = "";
+      for (let i = 0; i <= 4; i++) {
+        const v = minV + ((maxV - minV) * i) / 4;
+        const y = yAt(v);
+        const label = chartMode === "pct" ? fmtSignedPct(v, 1) : "$" + v.toFixed(0);
+        out += `<line x1="${pad.l}" y1="${y.toFixed(1)}" x2="${W - pad.r}" y2="${y.toFixed(1)}" stroke="#1a2029" stroke-width="1"/>`;
+        out += `<text x="${pad.l - 8}" y="${(y + 3.5).toFixed(1)}" text-anchor="end" fill="#7c899c" font-size="10.5" font-family="ui-monospace, Menlo, monospace">${label}</text>`;
+      }
+
+      const baseY = yAt(baseline);
+      out += `<line x1="${pad.l}" y1="${baseY.toFixed(1)}" x2="${W - pad.r}" y2="${baseY.toFixed(1)}" stroke="#2d3645" stroke-width="1.2" stroke-dasharray="4 3"/>`;
+
+      // X-axis dates
+      const xLabels = times.length > 1 ? [times[0], times[Math.floor(times.length / 2)], times[times.length - 1]] : [times[0]];
+      for (const t of xLabels) {
+        const x = times.length === 1 ? pad.l + cw / 2 : xAt(t);
+        const lbl = new Date(t).toISOString().slice(5, 10);
+        out += `<text x="${x.toFixed(1)}" y="${H - 8}" text-anchor="middle" fill="#7c899c" font-size="10.5" font-family="ui-monospace, Menlo, monospace">${lbl}</text>`;
+      }
+
+      // Draw each competitor series and collect end-label coordinates with anti-overlap spacing
+      const endLabels = [];
+      competitors.forEach((c) => {
+        const hist = c.equityHistory || [];
+        if (hist.length === 0) return;
+        const pts = hist.map((p) => ({
+          x: times.length === 1 ? pad.l + cw : xAt(Date.parse(p.timestampIso)),
+          y: yAt(chartMode === "pct" ? p.returnPct : p.equityUsd),
+        }));
+        if (pts.length === 1) {
+          out += `<line x1="${pad.l}" y1="${baseY.toFixed(1)}" x2="${pts[0].x.toFixed(1)}" y2="${pts[0].y.toFixed(1)}" stroke="${esc(c.color)}" stroke-width="2" opacity="0.85"/>`;
+        } else {
+          const d = pts.map((p, i) => `${i === 0 ? "M" : "L"}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
+          out += `<path d="${d}" fill="none" stroke="${esc(c.color)}" stroke-width="2.2" stroke-linejoin="round"/>`;
+        }
+        const last = pts[pts.length - 1];
+        out += `<circle cx="${last.x.toFixed(1)}" cy="${last.y.toFixed(1)}" r="3.5" fill="${esc(c.color)}"/>`;
+        endLabels.push({ x: last.x + 8, y: last.y + 3.5, color: c.color, name: c.name });
+      });
+
+      endLabels.sort((a, b) => a.y - b.y);
+      const minGap = 14;
+      for (let i = 1; i < endLabels.length; i++) {
+        if (endLabels[i].y - endLabels[i - 1].y < minGap) {
+          endLabels[i].y = endLabels[i - 1].y + minGap;
+        }
+      }
+      // Recenter cluster if pushed downward when all series are tied
+      if (endLabels.length > 1) {
+        const desiredMid = (yAt(baseline) + 3.5);
+        const span = endLabels[endLabels.length - 1].y - endLabels[0].y;
+        if (times.length === 1) {
+          endLabels.forEach((lbl, idx) => {
+            lbl.y = desiredMid - span / 2 + idx * minGap;
+          });
+        }
+      }
+      for (const lbl of endLabels) {
+        out += `<text x="${lbl.x.toFixed(1)}" y="${lbl.y.toFixed(1)}" fill="${esc(lbl.color)}" font-size="11" font-weight="600" font-family="ui-monospace, Menlo, monospace">${esc(lbl.name)}</text>`;
+      }
+
+      svg.innerHTML = out;
+    }
+
+    function renderLeaderboard(state) {
+      const tbody = document.getElementById("lb-body");
+      tbody.innerHTML = (state.competitors || []).map((c, idx) => {
+        const retClass = c.returnPct >= 0 ? "pos" : "neg";
+        const positions = c.portfolio?.positions || [];
+        const posHtml = positions.length > 0
+          ? positions.map((p) => {
+              const cls = p.side === "Long" ? "long" : "short";
+              return `<span class="pos-pill mono ${cls}">${p.side === "Long" ? "L" : "S"} ${esc(CITY_SHORT[p.market] || p.market)} $${p.notionalUsd.toFixed(0)}</span>`;
+            }).join("")
+          : `<span class="pos-pill mono">100% USDC</span>`;
+        const acctStr = c.accountId ? `#${c.accountId}` : "Dry Run";
+        return `
+          <tr>
+            <td>
+              <div class="comp-cell">
+                <span class="rank-badge mono">${idx + 1}</span>
+                <span class="comp-dot" style="background:${esc(c.color)}"></span>
+                <div>
+                  <div class="comp-name">${esc(c.name)}</div>
+                  <div class="comp-sub mono">${esc(c.model)}</div>
+                </div>
+              </div>
+            </td>
+            <td class="num mono">${fmtUsd(c.portfolio.equityUsd)}</td>
+            <td class="num mono ${retClass}" style="font-weight:600">${fmtSignedPct(c.returnPct, 2)}</td>
+            <td class="num mono" style="color:var(--text-2)">${Number(c.portfolio.grossLeverage || 0).toFixed(2)}x</td>
+            <td><div class="pos-pills">${posHtml}</div></td>
+            <td class="num mono" style="color:var(--text-3)">${esc(acctStr)}</td>
+          </tr>
+        `;
+      }).join("");
+    }
+
+    function renderFeed(state) {
+      const filters = document.getElementById("feed-filters");
+      const allTabs = [{ id: "all", name: "All" }, ...(state.competitors || []).map((c) => ({ id: c.id, name: c.name }))];
+      filters.innerHTML = allTabs.map((t) =>
+        `<button class="filter-btn ${activeFilter === t.id ? "active" : ""}" data-id="${esc(t.id)}" type="button">${esc(t.name)}</button>`,
+      ).join("");
+      filters.querySelectorAll("button").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          activeFilter = btn.dataset.id;
+          renderFeed(stateData);
+        });
+      });
+
+      const items = (state.feed || []).filter((f) => activeFilter === "all" || f.competitorId === activeFilter);
+      const list = document.getElementById("feed-list");
+      if (items.length === 0) {
+        list.innerHTML = `<div class="feed-item"><div class="feed-thesis">No decisions logged yet for this filter.</div></div>`;
+        return;
+      }
+
+      list.innerHTML = items.map((f) => {
+        const ordersHtml = (f.orders || []).length > 0
+          ? `<div class="feed-orders">${f.orders.map((o) => {
+              const sideCls = o.side === "Long" ? "pos" : "neg";
+              const txPart = o.txHash ? ` · tx ${o.txHash.slice(0, 8)}` : "";
+              return `
+                <div class="order-row">
+                  <div class="order-head mono">
+                    <span><strong class="${sideCls}">${esc(o.action)}</strong> ${esc(o.market)} · $${Number(o.notionalUsd).toFixed(0)} @ $${Number(o.priceUsd).toFixed(2)}</span>
+                    <span style="color:var(--text-3)">${esc(o.status)}${esc(txPart)}</span>
+                  </div>
+                  <div class="order-reason">${esc(o.reason)}</div>
+                </div>
+              `;
+            }).join("")}</div>`
+          : `<div class="mono" style="font-size:11px; color:var(--text-3)">No order executed (holding positions)</div>`;
+
+        return `
+          <article class="feed-item">
+            <div class="feed-top">
+              <div class="feed-who">
+                <span class="comp-dot" style="background:${esc(f.competitorColor)}"></span>
+                <span>${esc(f.competitorName)}</span>
+                <span class="feed-model mono">${esc(f.model)}</span>
+              </div>
+              <span class="feed-time mono">${fmtTime(f.timestampIso)}</span>
+            </div>
+            <p class="feed-thesis">${esc(f.thesis)}</p>
+            ${ordersHtml}
+          </article>
+        `;
+      }).join("");
+    }
+
+    async function refreshLiveMarketTape() {
+      if (!stateData) return;
+      try {
+        const url = stateData.env === "devnet"
+          ? "https://v4-api.dev.parcllabs.com/v1/markets"
+          : "https://validator.v4.parcl.co/v1/markets";
+        const res = await fetch(url);
+        if (!res.ok) return;
+        const liveMarkets = await res.json();
+        const byName = new Map(liveMarkets.map((m) => [m.name, m]));
+        stateData.markets = stateData.markets.map((m) => {
+          const live = byName.get(m.name);
+          if (!live) return m;
+          const bid = live.bestBid ? Number(live.bestBid) / 1e8 : null;
+          const ask = live.bestAsk ? Number(live.bestAsk) / 1e8 : null;
+          const spreadBps = bid && ask && ask >= bid ? ((ask - bid) / ((ask + bid) / 2)) * 10000 : m.spreadBps;
+          return {
+            ...m,
+            indexPriceUsd: Number(live.oraclePrice) / 1e8,
+            markPriceUsd: Number(live.markPrice) / 1e8,
+            spreadBps,
+            liveAnnualFundingPct: (Number(live.fundingRate) / 1e9) * 24 * 365 * 100,
+            openInterestUsd: (Number(live.openInterestLong) / 1e6) * (Number(live.oraclePrice) / 1e8),
+          };
+        });
+        renderTape(stateData.markets);
+      } catch {
+        // Keep last state snapshot on transient browser network failure
+      }
+    }
+
+    document.getElementById("mode-pct").addEventListener("click", () => {
+      chartMode = "pct";
+      document.getElementById("mode-pct").classList.add("active");
+      document.getElementById("mode-usd").classList.remove("active");
+      if (stateData) renderChart(stateData);
+    });
+    document.getElementById("mode-usd").addEventListener("click", () => {
+      chartMode = "usd";
+      document.getElementById("mode-usd").classList.add("active");
+      document.getElementById("mode-pct").classList.remove("active");
+      if (stateData) renderChart(stateData);
+    });
+
+    async function boot() {
+      const res = await fetch("./data/arena-state.json", { cache: "no-store" });
+      stateData = await res.json();
+      renderTape(stateData.markets);
+      renderMacro(stateData);
+      renderChart(stateData);
+      renderLeaderboard(stateData);
+      renderFeed(stateData);
+      refreshLiveMarketTape();
+      setInterval(refreshLiveMarketTape, 30000);
+    }
+
+    boot().catch((err) => {
+      document.getElementById("feed-list").innerHTML =
+        `<div class="feed-item"><div class="feed-thesis">Failed to load arena-state.json: ${esc(err.message)}. Run <code>node arena/runner.ts --dry-run --mock-llms</code> first.</div></div>`;
+    });
+  </script>
+</body>
+</html>
